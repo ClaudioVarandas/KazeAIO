@@ -18,6 +18,14 @@ RuntimeDirectory=lianctl
 RuntimeDirectoryMode=0750
 
 # Sandboxing: needs only /dev/hidraw*, /dev/bus/usb, /sys and NVML.
+# Explicit device allowlist. Required anyway: ProtectClock= implies
+# DeviceAllow=char-rtc, which under DevicePolicy=auto denies every other
+# device (seen as EACCES on /dev/hidraw* despite group rw).
+DevicePolicy=closed
+DeviceAllow=char-hidraw rw
+DeviceAllow=char-usb_device rw
+DeviceAllow=char-nvidia rw
+DeviceAllow=char-nvidiactl rw
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

@@ -41,6 +41,10 @@ else
     fi
 fi
 
+echo "→ screen images dir /var/lib/lianctl/images (group lianctl can add files)"
+install -d -o lianctl -g lianctl -m 0770 /var/lib/lianctl
+install -d -o lianctl -g lianctl -m 2775 /var/lib/lianctl/images
+
 echo "→ stopping the per-user service (only one daemon may own the devices)"
 systemctl --user --machine="$USER_NAME@" disable --now lianctld.service 2>/dev/null || true
 

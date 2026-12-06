@@ -1325,11 +1325,8 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 name = "lianctl"
 version = "0.1.0"
 dependencies = [
- "ab_glyph",
  "anyhow",
  "clap",
- "image",
- "imageproc",
  "lianctl-core",
  "libc",
  "serde_json",
@@ -1340,7 +1337,10 @@ dependencies = [
 name = "lianctl-core"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "anyhow",
+ "image",
+ "imageproc",
  "lianli-devices",
  "lianli-shared",
  "lianli-transport",
@@ -1355,8 +1355,10 @@ dependencies = [
 name = "lianctld"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "anyhow",
  "clap",
+ "image",
  "lianctl-core",
  "libc",
  "nvml-wrapper",

@@ -2,6 +2,7 @@
 
 mod control;
 mod ipc;
+mod screens;
 mod sensors;
 
 use std::path::PathBuf;
@@ -90,6 +91,7 @@ fn run(args: Args) -> Result<()> {
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let socket = args.socket.clone().unwrap_or_else(lianctl_core::ipc::socket_path);
     let _socket = ipc::serve(&socket, Arc::clone(&status), cmd_tx)?;
+    let status_for_screens = Arc::clone(&status);
 
     let dry_run = args.dry_run || args.offline;
     let hw = if args.offline {
@@ -101,6 +103,13 @@ fn run(args: Args) -> Result<()> {
     let config_path = path.display().to_string();
     let mut ctl = Controller::new(&cfg, hw, dry_run, config_path, status)?;
     ctl.start()?;
+    // Always started (idle without screens) so `reload` can add some later.
+    if !dry_run {
+        let (aio_tx, aio_rx) = mpsc::channel();
+        let (scr_tx, scr_rx) = mpsc::channel();
+        screens::spawn(cfg.screens.clone(), Arc::clone(&status_for_screens), aio_tx, scr_rx, Arc::clone(&stop))?;
+        ctl.attach_screens(aio_rx, scr_tx);
+    }
     let result = ctl.run(&stop, &cmd_rx);
     ctl.shutdown();
     result

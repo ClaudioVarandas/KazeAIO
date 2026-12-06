@@ -16,6 +16,9 @@ RestartSec=5
 TimeoutStopSec=10
 RuntimeDirectory=lianctl
 RuntimeDirectoryMode=0750
+# /var/lib/lianctl/images holds screen images; group lianctl may add files.
+StateDirectory=lianctl
+StateDirectoryMode=0770
 
 # Sandboxing: needs only /dev/hidraw*, /dev/bus/usb, /sys and NVML.
 # Explicit device allowlist. Required anyway: ProtectClock= implies

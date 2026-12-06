@@ -8,6 +8,7 @@
 pub mod config;
 pub mod curve;
 pub mod ipc;
+pub mod render;
 
 use std::time::{Duration, Instant};
 
@@ -227,6 +228,15 @@ impl Device {
     pub fn lcd_size(&self) -> Option<(u32, u32)> {
         let s = self.inner.lcd.as_ref()?.screen_info();
         Some((s.width, s.height))
+    }
+
+    /// LCD brightness, 0..=100.
+    pub fn set_lcd_brightness(&self, brightness: u8) -> Result<()> {
+        self.inner
+            .lcd
+            .as_ref()
+            .with_context(|| format!("{} has no LCD", self.info.name))?
+            .set_brightness(brightness.min(100))
     }
 
     /// Show a still JPEG (sized to [`Device::lcd_size`]) until replaced.

@@ -15,4 +15,7 @@ serde.workspace = true
 toml.workspace = true
 serde_json.workspace = true
 libc.workspace = true
+image.workspace = true
+ab_glyph.workspace = true
+imageproc.workspace = true
 tracing.workspace = true

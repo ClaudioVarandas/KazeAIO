@@ -19,8 +19,43 @@ pub struct Config {
     pub on_exit_percent: f32,
     pub sensors: BTreeMap<String, SensorCfg>,
     pub curves: BTreeMap<String, CurveCfg>,
-    #[serde(rename = "output")]
+    #[serde(default, rename = "output")]
     pub outputs: Vec<OutputCfg>,
+    /// Images on the LCDs. Optional.
+    #[serde(default, rename = "screen")]
+    pub screens: Vec<ScreenCfg>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenCfg {
+    pub target: ScreenTarget,
+    /// An image file, or a directory of them (jpg/png/webp) for a slideshow.
+    pub images: PathBuf,
+    /// Seconds per image when `images` is a directory.
+    #[serde(default = "default_rotate")]
+    pub rotate_s: u64,
+    /// Sensor names to print over the image (neon HUD).
+    #[serde(default)]
+    pub overlay: Vec<String>,
+    /// LCD brightness 0..=100 (unset: leave as is).
+    #[serde(default)]
+    pub brightness: Option<u8>,
+}
+
+fn default_rotate() -> u64 {
+    300
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum ScreenTarget {
+    /// The AIO pump-head screen.
+    AioLcd,
+    /// One fan screen, as `lianctl identify` numbers it (fan is 1-based).
+    FanLcd { port: u8, fan: u8 },
+    /// Every fan screen not given its own entry; each shows a different image.
+    AllFanLcds,
 }
 
 fn default_interval() -> u64 {
@@ -181,6 +216,28 @@ impl Config {
                 bail!("output '{}': ramps must be > 0 and hysteresis >= 0", o.name);
             }
         }
+        let mut targets = std::collections::HashSet::new();
+        for s in &self.screens {
+            if !targets.insert(s.target) {
+                bail!("screen {:?} is configured twice", s.target);
+            }
+            if s.rotate_s < 10 {
+                bail!("screen {:?}: rotate_s must be >= 10", s.target);
+            }
+            if s.brightness.is_some_and(|b| b > 100) {
+                bail!("screen {:?}: brightness must be 0..=100", s.target);
+            }
+            for name in &s.overlay {
+                if !self.sensors.contains_key(name) {
+                    bail!("screen {:?}: overlay uses unknown sensor '{name}'", s.target);
+                }
+            }
+            if let ScreenTarget::FanLcd { port, fan } = s.target {
+                if port > 3 || fan == 0 {
+                    bail!("screen fan_lcd port {port} fan {fan}: port 0..=3, fan from 1");
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -257,6 +314,25 @@ target = { kind = "aio_pump" }
 curves = ["pump"]
 min_percent = 40
 ramp_down = 2
+
+# ── Screens (optional) ─────────────────────────────────────────────────
+# Copy images (jpg/png/webp) into /var/lib/lianctl/images — no sudo needed
+# for members of group lianctl — then `lianctl reload`.
+#
+# [[screen]]
+# target = { kind = "aio_lcd" }
+# images = "/var/lib/lianctl/images"
+# rotate_s = 300
+# overlay = ["coolant", "cpu"]        # neon temperatures over the image
+#
+# [[screen]]
+# target = { kind = "all_fan_lcds" }   # each fan gets a different image
+# images = "/var/lib/lianctl/images"
+# rotate_s = 300
+#
+# [[screen]]                           # override one fan (see `lianctl identify`)
+# target = { kind = "fan_lcd", port = 2, fan = 1 }
+# images = "/var/lib/lianctl/images/neon-sign.jpg"
 "#;
 
 #[cfg(test)]
@@ -268,6 +344,33 @@ mod tests {
         let cfg: Config = toml::from_str(DEFAULT_CONFIG).unwrap();
         cfg.validate().unwrap();
         assert_eq!(cfg.outputs.len(), 5);
+    }
+
+    #[test]
+    fn screens_parse_and_validate() {
+        let mut text = DEFAULT_CONFIG.to_string();
+        text.push_str(
+            r#"
+[[screen]]
+target = { kind = "aio_lcd" }
+images = "/x"
+overlay = ["coolant"]
+[[screen]]
+target = { kind = "fan_lcd", port = 2, fan = 1 }
+images = "/x/a.jpg"
+"#,
+        );
+        let cfg: Config = toml::from_str(&text).unwrap();
+        cfg.validate().unwrap();
+        assert_eq!(cfg.screens.len(), 2);
+        assert_eq!(cfg.screens[0].rotate_s, 300);
+
+        let mut bad = cfg.clone();
+        bad.screens[0].overlay = vec!["nope".into()];
+        assert!(bad.validate().is_err());
+        let mut bad = cfg.clone();
+        bad.screens[1].target = bad.screens[0].target;
+        assert!(bad.validate().is_err());
     }
 
     #[test]

@@ -1,5 +1,3 @@
-mod render;
-
 use std::time::Duration;
 
 use anyhow::Result;
@@ -22,6 +20,20 @@ enum Cmd {
     List,
     /// Open every device, read identity and telemetry. Changes no settings.
     Probe,
+    /// Render what a screen would show into a JPEG file (no device access).
+    Preview {
+        /// Source image.
+        image: std::path::PathBuf,
+        /// Output JPEG.
+        #[arg(short, long, default_value = "preview.jpg")]
+        out: std::path::PathBuf,
+        /// Screen side in pixels (AIO 480, fan 400).
+        #[arg(long, default_value_t = 480)]
+        size: u32,
+        /// HUD line as LABEL=VALUE (repeatable), e.g. --hud "LIQ=32.1°".
+        #[arg(long)]
+        hud: Vec<String>,
+    },
     /// Live temperatures, speeds and RPM from the running daemon.
     Status,
     /// Make the daemon re-read its config file (no restart, no speed jumps).
@@ -54,6 +66,7 @@ fn main() -> Result<()> {
         );
     }
     match cli.cmd {
+        Cmd::Preview { image, out, size, hud } => preview(&image, &out, size, &hud),
         Cmd::Status => status(cli.json),
         Cmd::Reload => reload(),
         Cmd::List => list(cli.json),
@@ -159,7 +172,7 @@ fn print_device(dev: &core::Device, ready: bool, t: &core::Telemetry) {
 }
 
 fn identify(save: Option<std::path::PathBuf>) -> Result<()> {
-    let font = render::load_font()?;
+    let font = core::render::load_font()?;
     let mut devices = core::discover()?;
     core::identify_fan_lcds(&mut devices);
     let mut lcds: Vec<_> = devices.into_iter().filter(|d| d.kind == Kind::FanLcd).collect();
@@ -179,7 +192,7 @@ fn identify(save: Option<std::path::PathBuf>) -> Result<()> {
         let path = info.usb_path.clone();
         let mut dev = core::open(info)?;
         let size = dev.lcd_size().unwrap_or((400, 400));
-        let jpeg = render::identify_card(size, &font, port, fan)?;
+        let jpeg = core::render::identify_card(size, &font, port, fan)?;
         if let Some(dir) = &save {
             std::fs::write(dir.join(format!("port{port}-fan{fan}.jpg")), &jpeg)?;
         }
@@ -262,4 +275,21 @@ fn reload() -> Result<()> {
         Response::Error { message } => anyhow::bail!("reload failed: {message}"),
         Response::Status(_) => anyhow::bail!("unexpected reply"),
     }
+}
+
+fn preview(image: &std::path::Path, out: &std::path::Path, size: u32, hud: &[String]) -> Result<()> {
+    let mut img = core::render::load_square(image, size)?;
+    let lines: Vec<(String, String)> = hud
+        .iter()
+        .map(|h| match h.split_once('=') {
+            Some((l, v)) => (l.to_string(), v.to_string()),
+            None => (String::new(), h.clone()),
+        })
+        .collect();
+    if !lines.is_empty() {
+        core::render::draw_hud(&mut img, &core::render::load_font()?, &lines);
+    }
+    std::fs::write(out, core::render::encode(&img)?)?;
+    println!("wrote {} ({size}x{size})", out.display());
+    Ok(())
 }

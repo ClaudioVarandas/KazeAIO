@@ -1,0 +1,310 @@
+//! Screen thread: images (with optional neon HUD) on the fan LCDs and the
+//! AIO screen. Fan LCDs are separate USB devices owned here; the AIO screen
+//! shares its device with pump control, so its frames go to the control
+//! thread over a channel.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use ab_glyph::FontVec;
+use anyhow::Result;
+use image::RgbImage;
+use lianctl_core::config::{ScreenCfg, ScreenTarget};
+use lianctl_core::ipc::Status;
+use lianctl_core::{render, Device, Kind};
+use tracing::{debug, info, warn};
+
+/// AIO screen side; its device lives in the control thread.
+const AIO_SIDE: u32 = 480;
+/// Resend the current frame this often even if nothing changed, so a screen
+/// that reset (resume, USB hiccup) gets its image back.
+const RESEND: Duration = Duration::from_secs(30);
+/// Retry opening fan LCDs this often after a failure.
+const FAN_RETRY: Duration = Duration::from_secs(60);
+
+/// Work for the control thread, which owns the AIO device.
+pub enum AioMsg {
+    Jpeg(Vec<u8>),
+    Brightness(u8),
+}
+
+pub enum ScreenCmd {
+    Config(Vec<ScreenCfg>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Dest {
+    Aio,
+    Fan { port: u8, fan: u8 },
+}
+
+struct Job {
+    dest: Dest,
+    cfg: ScreenCfg,
+    /// Offset into the image list, so `all_fan_lcds` screens differ.
+    offset: usize,
+    images: Vec<PathBuf>,
+    idx: usize,
+    base: Option<RgbImage>,
+    switched: Instant,
+    sent: Option<Instant>,
+    hud: Vec<(String, String)>,
+    brightness_applied: bool,
+}
+
+pub fn spawn(
+    cfg: Vec<ScreenCfg>,
+    status: Arc<Mutex<Status>>,
+    aio_tx: Sender<AioMsg>,
+    cmds: Receiver<ScreenCmd>,
+    stop: Arc<AtomicBool>,
+) -> Result<()> {
+    std::thread::Builder::new().name("screens".into()).spawn(move || {
+        let mut s = Screens {
+            cfg,
+            status,
+            aio_tx,
+            font: render::load_font()
+                .map_err(|e| warn!("screens: {e:#} — HUD overlays disabled"))
+                .ok(),
+            fans: BTreeMap::new(),
+            fans_tried: None,
+            jobs: Vec::new(),
+        };
+        s.rebuild();
+        while !stop.load(Ordering::Relaxed) {
+            while let Ok(ScreenCmd::Config(cfg)) = cmds.try_recv() {
+                info!("screens: config reloaded ({} entries)", cfg.len());
+                s.cfg = cfg;
+                s.rebuild();
+            }
+            s.tick();
+            for _ in 0..10 {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    })?;
+    Ok(())
+}
+
+struct Screens {
+    cfg: Vec<ScreenCfg>,
+    status: Arc<Mutex<Status>>,
+    aio_tx: Sender<AioMsg>,
+    font: Option<FontVec>,
+    /// Open fan LCDs by (port, 1-based fan).
+    fans: BTreeMap<(u8, u8), Device>,
+    fans_tried: Option<Instant>,
+    jobs: Vec<Job>,
+}
+
+impl Screens {
+    fn wants_fans(&self) -> bool {
+        self.cfg.iter().any(|c| !matches!(c.target, ScreenTarget::AioLcd))
+    }
+
+    fn open_fans(&mut self) {
+        self.fans_tried = Some(Instant::now());
+        self.fans.clear();
+        let mut found = match lianctl_core::discover() {
+            Ok(d) => d,
+            Err(e) => return warn!("screens: discovery failed: {e:#}"),
+        };
+        lianctl_core::identify_fan_lcds(&mut found);
+        for info in found.into_iter().filter(|d| d.kind == Kind::FanLcd) {
+            let Some((port, index)) = info.chain_slot else { continue };
+            match lianctl_core::open(info) {
+                Ok(dev) => {
+                    self.fans.insert((port, index + 1), dev);
+                }
+                Err(e) => warn!("screens: fan LCD port {port} fan {}: {e:#}", index + 1),
+            }
+        }
+        info!("screens: {} fan LCD(s) open", self.fans.len());
+    }
+
+    /// Turn config entries into one job per physical screen.
+    fn rebuild(&mut self) {
+        if self.wants_fans() && self.fans.is_empty() {
+            self.open_fans();
+        }
+        let mut jobs = Vec::new();
+        let explicit: Vec<Dest> = self
+            .cfg
+            .iter()
+            .filter_map(|c| match c.target {
+                ScreenTarget::FanLcd { port, fan } => Some(Dest::Fan { port, fan }),
+                _ => None,
+            })
+            .collect();
+        for c in &self.cfg {
+            let dests: Vec<Dest> = match c.target {
+                ScreenTarget::AioLcd => vec![Dest::Aio],
+                ScreenTarget::FanLcd { port, fan } => {
+                    if !self.fans.contains_key(&(port, fan)) {
+                        warn!("screens: no fan LCD at port {port} fan {fan}");
+                    }
+                    vec![Dest::Fan { port, fan }]
+                }
+                ScreenTarget::AllFanLcds => self
+                    .fans
+                    .keys()
+                    .map(|&(port, fan)| Dest::Fan { port, fan })
+                    .filter(|d| !explicit.contains(d))
+                    .collect(),
+            };
+            for (i, dest) in dests.into_iter().enumerate() {
+                jobs.push(Job {
+                    dest,
+                    cfg: c.clone(),
+                    offset: i,
+                    images: Vec::new(),
+                    idx: 0,
+                    base: None,
+                    switched: Instant::now(),
+                    sent: None,
+                    hud: Vec::new(),
+                    brightness_applied: false,
+                });
+            }
+        }
+        jobs.sort_by_key(|j| j.dest);
+        self.jobs = jobs;
+    }
+
+    fn side(&self, dest: Dest) -> u32 {
+        match dest {
+            Dest::Aio => AIO_SIDE,
+            Dest::Fan { port, fan } => {
+                self.fans.get(&(port, fan)).and_then(Device::lcd_size).map_or(400, |(w, _)| w)
+            }
+        }
+    }
+
+    fn tick(&mut self) {
+        if self.wants_fans()
+            && self.fans.is_empty()
+            && self.fans_tried.is_none_or(|t| t.elapsed() >= FAN_RETRY)
+        {
+            self.open_fans();
+            self.rebuild();
+        }
+        let temps: BTreeMap<String, Option<f32>> = {
+            let st = self.status.lock().unwrap();
+            st.sensors.iter().map(|s| (s.name.clone(), s.celsius)).collect()
+        };
+        let mut fan_failed = false;
+        for i in 0..self.jobs.len() {
+            let side = self.side(self.jobs[i].dest);
+            let job = &mut self.jobs[i];
+
+            // Slideshow: rescan the folder on every switch so new files show up.
+            let due = job.base.is_none()
+                || (job.images.len() > 1
+                    && job.switched.elapsed() >= Duration::from_secs(job.cfg.rotate_s));
+            if due {
+                job.images = render::list_images(&job.cfg.images);
+                if job.images.is_empty() {
+                    if job.base.is_none() && job.sent.is_none() {
+                        warn!("screens: no images in {}", job.cfg.images.display());
+                        job.sent = Some(Instant::now()); // warn once per rebuild
+                    }
+                    continue;
+                }
+                if job.base.is_some() {
+                    job.idx += 1;
+                }
+                let n = job.images.len();
+                let path = &job.images[(job.idx + job.offset) % n];
+                match render::load_square(path, side) {
+                    Ok(img) => {
+                        debug!("screens: {:?} ← {}", job.dest, path.display());
+                        job.base = Some(img);
+                    }
+                    Err(e) => warn!("screens: {e:#}"),
+                }
+                job.switched = Instant::now();
+                job.sent = None;
+            }
+            let Some(base) = &job.base else { continue };
+
+            let hud: Vec<(String, String)> = job
+                .cfg
+                .overlay
+                .iter()
+                .map(|n| {
+                    let v = temps.get(n).copied().flatten();
+                    (label(n), v.map_or("--".into(), |c| format!("{c:.0}°")))
+                })
+                .collect();
+            let changed = hud != job.hud;
+            if !(job.sent.is_none() || changed || job.sent.is_some_and(|t| t.elapsed() >= RESEND)) {
+                continue;
+            }
+            let mut frame = base.clone();
+            if let Some(font) = &self.font {
+                render::draw_hud(&mut frame, font, &hud);
+            }
+            let jpeg = match render::encode(&frame) {
+                Ok(j) => j,
+                Err(e) => {
+                    warn!("screens: {e:#}");
+                    continue;
+                }
+            };
+            let brightness = (!job.brightness_applied).then_some(job.cfg.brightness).flatten();
+            let ok = match job.dest {
+                Dest::Aio => {
+                    if let Some(b) = brightness {
+                        let _ = self.aio_tx.send(AioMsg::Brightness(b));
+                    }
+                    self.aio_tx.send(AioMsg::Jpeg(jpeg)).is_ok()
+                }
+                Dest::Fan { port, fan } => match self.fans.get_mut(&(port, fan)) {
+                    None => false,
+                    Some(dev) => {
+                        if let Some(b) = brightness {
+                            if let Err(e) = dev.set_lcd_brightness(b) {
+                                warn!("screens: brightness port {port} fan {fan}: {e:#}");
+                            }
+                        }
+                        match dev.show_jpeg(&jpeg) {
+                            Ok(()) => true,
+                            Err(e) => {
+                                warn!("screens: port {port} fan {fan}: {e:#}");
+                                fan_failed = true;
+                                false
+                            }
+                        }
+                    }
+                },
+            };
+            if ok {
+                job.sent = Some(Instant::now());
+                job.hud = hud;
+                job.brightness_applied = true;
+            }
+        }
+        if fan_failed {
+            // Drop handles; reopened after FAN_RETRY.
+            warn!("screens: fan LCD write failed — reopening in {} s", FAN_RETRY.as_secs());
+            self.fans.clear();
+            self.fans_tried = Some(Instant::now());
+        }
+    }
+}
+
+/// Short HUD label for a sensor name.
+fn label(name: &str) -> String {
+    match name {
+        "coolant" => "LIQ".into(),
+        n => n.chars().take(4).collect::<String>().to_uppercase(),
+    }
+}

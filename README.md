@@ -98,6 +98,34 @@ The install script:
 Log in again for the group to apply. Then edit `/etc/lianctl/config.toml` with sudo and run
 `lianctl reload`. Logs: `journalctl -u lianctld -f`.
 
+### Screens
+
+The fan LCDs and the AIO screen can show images, as a slideshow with an optional neon
+temperature HUD.
+
+1. Put jpg, png or webp files in `/var/lib/lianctl/images`. Members of group `lianctl` can
+   write there without sudo.
+2. Add `[[screen]]` entries to the config (see the commented examples in the default config):
+   ```toml
+   [[screen]]
+   target = { kind = "aio_lcd" }
+   images = "/var/lib/lianctl/images"
+   overlay = ["coolant", "cpu"]
+
+   [[screen]]
+   target = { kind = "all_fan_lcds" }    # each fan shows a different image
+   images = "/var/lib/lianctl/images"
+   rotate_s = 300
+   ```
+3. Run `lianctl reload`.
+
+Images are centre-cropped to a square. The fan screens are round, so the corners are not shown.
+Preview a result without touching any device:
+`lianctl preview photo.jpg --size 400 --hud "GPU=48°"`.
+
+The daemon re-sends every screen every 30 s, so a screen that resets (resume, USB) gets its
+image back.
+
 ### Talking to the daemon
 
 ```sh

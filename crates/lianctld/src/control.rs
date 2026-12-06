@@ -14,6 +14,7 @@ use lianctl_core::{Device, Kind};
 use tracing::{debug, info, warn};
 
 use crate::ipc::Command;
+use crate::screens::{AioMsg, ScreenCmd};
 use crate::sensors::Sensor;
 
 /// Consecutive failed reads before a sensor counts as lost (its curves → 100%).
@@ -185,6 +186,10 @@ pub struct Controller {
     resumes: u32,
     reopens: u32,
     phase: String,
+    /// Frames for the AIO screen from the screens thread.
+    aio_screen: Option<Receiver<AioMsg>>,
+    /// Config updates for the screens thread.
+    screen_cmds: Option<std::sync::mpsc::Sender<ScreenCmd>>,
 }
 
 impl Controller {
@@ -213,6 +218,8 @@ impl Controller {
             resumes: 0,
             reopens: 0,
             phase: "running".into(),
+            aio_screen: None,
+            screen_cmds: None,
         };
         c.apply_config(cfg)?;
         Ok(c)
@@ -358,6 +365,36 @@ impl Controller {
         }
     }
 
+    /// Connect the screens thread (not used in dry-run).
+    pub fn attach_screens(&mut self, aio: Receiver<AioMsg>, cmds: std::sync::mpsc::Sender<ScreenCmd>) {
+        self.aio_screen = Some(aio);
+        self.screen_cmds = Some(cmds);
+    }
+
+    /// Apply the newest pending AIO frame (older ones are stale) and any brightness.
+    fn pump_aio_screen(&mut self) {
+        let Some(rx) = &self.aio_screen else { return };
+        let mut jpeg = None;
+        let mut brightness = None;
+        while let Ok(msg) = rx.try_recv() {
+            match msg {
+                AioMsg::Jpeg(j) => jpeg = Some(j),
+                AioMsg::Brightness(b) => brightness = Some(b),
+            }
+        }
+        let Some(aio) = self.hw.aio.as_mut() else { return };
+        if let Some(b) = brightness {
+            if let Err(e) = aio.set_lcd_brightness(b) {
+                warn!("AIO screen brightness: {e:#}");
+            }
+        }
+        if let Some(j) = jpeg {
+            if let Err(e) = aio.show_jpeg(&j) {
+                warn!("AIO screen: {e:#}");
+            }
+        }
+    }
+
     fn reload(&mut self) -> Result<String> {
         let cfg = Config::load(std::path::Path::new(&self.config_path))?;
         let (needs_tl, needs_aio) = needs(&cfg);
@@ -376,6 +413,9 @@ impl Controller {
                 // No longer ours: hand it back to motherboard-PWM follow mode.
                 tl.unwrap().release_port(port)?;
             }
+        }
+        if let Some(tx) = &self.screen_cmds {
+            let _ = tx.send(ScreenCmd::Config(cfg.screens.clone()));
         }
         self.last_log = None; // log the new state on the next tick
         let msg = format!(
@@ -422,6 +462,7 @@ impl Controller {
 
             let deadline = now + self.interval;
             while !stop.load(Ordering::Relaxed) && Instant::now() < deadline {
+                self.pump_aio_screen();
                 while let Ok(cmd) = commands.try_recv() {
                     match cmd {
                         Command::Reload(reply) => {

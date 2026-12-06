@@ -128,6 +128,13 @@ pub struct LcdInfo {
 }
 
 /// An opened, initialised device.
+/// Attempts per frame when an LCD answers with a stale ack.
+const STALE_ACK_RETRIES: u32 = 3;
+
+fn is_stale_ack(e: &anyhow::Error) -> bool {
+    format!("{e:#}").contains("ack mismatch")
+}
+
 pub struct Device {
     pub info: DeviceInfo,
     inner: OpenedDevice,
@@ -243,11 +250,22 @@ impl Device {
     /// Show a still JPEG (sized to [`Device::lcd_size`]) until replaced.
     pub fn show_jpeg(&mut self, jpeg: &[u8]) -> Result<()> {
         let name = self.info.name.clone();
-        self.inner
-            .lcd
-            .as_mut()
-            .with_context(|| format!("{name} has no LCD"))?
-            .send_static_frame(jpeg)
+        let lcd = self.inner.lcd.as_mut().with_context(|| format!("{name} has no LCD"))?;
+        let mut attempt = 1;
+        loop {
+            match lcd.send_static_frame(jpeg) {
+                // Upstream ignores a late reply to its "show JPEG" command; it then
+                // sits in the HID buffer and the next frame reads it as its first
+                // ack ("ack mismatch, expected 0x41 got 0x40"). That failed read
+                // consumed the stale reply, so an immediate retry succeeds.
+                Err(e) if attempt < STALE_ACK_RETRIES && is_stale_ack(&e) => {
+                    tracing::debug!("{name}: stale LCD ack, retrying frame ({attempt})");
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                other => return other,
+            }
+        }
     }
 
     // ── Control ────────────────────────────────────────────────────────

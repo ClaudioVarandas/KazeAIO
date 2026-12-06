@@ -1,0 +1,10 @@
+# lianctl: give the logged-in user access to Lian Li devices (no root needed).
+# Galahad II LCD / Vision AIO
+SUBSYSTEM=="usb",    ATTRS{idVendor}=="0416", ATTRS{idProduct}=="7395", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0416", ATTRS{idProduct}=="7395", TAG+="uaccess"
+# UNI FAN TL controller
+SUBSYSTEM=="usb",    ATTRS{idVendor}=="0416", ATTRS{idProduct}=="7372", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0416", ATTRS{idProduct}=="7372", TAG+="uaccess"
+# UNI FAN TL LCD (one per fan)
+SUBSYSTEM=="usb",    ATTRS{idVendor}=="04fc", ATTRS{idProduct}=="7393", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="04fc", ATTRS{idProduct}=="7393", TAG+="uaccess"

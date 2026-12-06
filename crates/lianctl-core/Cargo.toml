@@ -1,0 +1,15 @@
+[package]
+name = "lianctl-core"
+description = "Thin adapter over the lian-li-linux device core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+lianli-devices.workspace = true
+lianli-transport.workspace = true
+lianli-shared.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+tracing.workspace = true

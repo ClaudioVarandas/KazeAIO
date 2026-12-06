@@ -1,0 +1,3 @@
+[env]
+# Link the system libjpeg-turbo instead of building it (avoids cmake/nasm).
+TURBOJPEG_SOURCE = "pkg-config"

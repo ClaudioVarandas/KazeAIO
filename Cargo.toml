@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["crates/lianctl-core", "crates/lianctl"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98"
+license = "MIT"
+
+[workspace.dependencies]
+# Upstream protocol/driver core — pinned to a release tag commit (v1.3.3).
+# Bump deliberately: their internal API carries no stability guarantee.
+lianli-devices   = { git = "https://github.com/sgtaziz/lian-li-linux", rev = "ea66cd21ab4dd95dfec556a562b9a9d4dc1a1109" }
+lianli-transport = { git = "https://github.com/sgtaziz/lian-li-linux", rev = "ea66cd21ab4dd95dfec556a562b9a9d4dc1a1109" }
+lianli-shared    = { git = "https://github.com/sgtaziz/lian-li-linux", rev = "ea66cd21ab4dd95dfec556a562b9a9d4dc1a1109" }
+
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+lianctl-core = { path = "crates/lianctl-core" }

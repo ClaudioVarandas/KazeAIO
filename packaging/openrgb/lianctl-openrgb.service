@@ -1,0 +1,23 @@
+# Motherboard + RAM lighting via OpenRGB: applies the saved profile at boot
+# and again after every resume (the controllers forget it when powered down).
+# Config lives in /etc/lianctl/openrgb with every Lian Li detector disabled,
+# so OpenRGB never touches the devices lianctld owns.
+[Unit]
+Description=lianctl: apply OpenRGB lighting profile
+After=systemd-modules-load.service suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+
+[Service]
+Type=oneshot
+# The SMBus (RAM) can need a moment after resume.
+ExecStartPre=/bin/sleep 2
+ExecStart=/usr/bin/openrgb --config /etc/lianctl/openrgb --noautoconnect --profile lianctl-red
+TimeoutStartSec=90
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateNetwork=yes
+ReadWritePaths=/etc/lianctl/openrgb
+
+[Install]
+WantedBy=multi-user.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

@@ -167,6 +167,19 @@ speed = 1
 
 Lighting errors are only logged; they never affect fan control.
 
+### Motherboard and RAM lighting (OpenRGB)
+
+The MSI Mystic Light headers and the RAM are not Lian Li devices. They are handled by
+[OpenRGB](https://openrgb.org) with a saved profile, applied at boot and after every resume by
+`lianctl-openrgb.service`:
+
+1. `pacman -S openrgb`, then set the lighting with `openrgb` (GUI or CLI) and save it as
+   profile `lianctl-red`. ARGB headers start with 0 LEDs, so give them a size (`-sz`).
+2. In `~/.config/OpenRGB/OpenRGB.json`, every `Lian Li …` detector must be `false`, so
+   OpenRGB never touches the devices lianctld owns. The installer refuses otherwise.
+3. Run `sudo packaging/openrgb/install-openrgb.sh`. It copies the settings to
+   `/etc/lianctl/openrgb` and enables the service.
+
 ### Talking to the daemon
 
 ```sh

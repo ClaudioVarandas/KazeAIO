@@ -73,7 +73,7 @@ fn probe(json: bool) -> Result<()> {
         let label = format!("{} [{}]", info.name, info.usb_path);
         match core::open(info) {
             Ok(dev) => {
-                let ready = dev.wait_ready(Duration::from_secs(8));
+                let ready = dev.wait_ready(Duration::from_secs(25));
                 let t = dev.telemetry();
                 if !json {
                     print_device(&dev, ready, &t);

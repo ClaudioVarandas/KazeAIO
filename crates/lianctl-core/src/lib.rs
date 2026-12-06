@@ -182,6 +182,9 @@ impl Device {
             }
         }
         if let Some(lcd) = &self.inner.lcd {
+            if t.firmware.is_none() {
+                t.firmware = lcd.firmware_version_str().map(str::to_string);
+            }
             let s = lcd.screen_info();
             t.lcd = Some(LcdInfo { width: s.width, height: s.height, max_fps: s.max_fps });
         }

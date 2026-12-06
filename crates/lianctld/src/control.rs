@@ -179,6 +179,7 @@ pub struct Controller {
     verbose_until: Option<Instant>,
     resumes: u32,
     reopens: u32,
+    phase: String,
 }
 
 impl Controller {
@@ -206,6 +207,7 @@ impl Controller {
             verbose_until: None,
             resumes: 0,
             reopens: 0,
+            phase: "running".into(),
         };
         c.apply_config(cfg)?;
         Ok(c)
@@ -313,6 +315,7 @@ impl Controller {
         if aio {
             self.hw.aio = None;
         }
+        self.phase = format!("reopening {which}");
         self.publish();
         let mut delay = Duration::from_secs(1);
         while !stop.load(Ordering::Relaxed) {
@@ -328,6 +331,7 @@ impl Controller {
                     match self.start() {
                         Ok(()) => {
                             info!("devices reopened and re-claimed");
+                            self.phase = "running".into();
                             for o in &mut self.outputs {
                                 o.write_failures = 0;
                             }
@@ -544,6 +548,7 @@ impl Controller {
     fn publish(&self) {
         let status = Status {
             version: env!("CARGO_PKG_VERSION").into(),
+            phase: self.phase.clone(),
             uptime_s: self.started.elapsed().as_secs(),
             config: self.config_path.clone(),
             dry_run: self.dry_run,

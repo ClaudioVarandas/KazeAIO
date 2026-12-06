@@ -71,7 +71,13 @@ fn run(args: Args) -> Result<()> {
 
     // Claim the socket first: refuses to start next to a running daemon,
     // before touching any device.
-    let status = Arc::new(Mutex::new(Status::default()));
+    let status = Arc::new(Mutex::new(Status {
+        version: env!("CARGO_PKG_VERSION").into(),
+        phase: "starting".into(),
+        config: path.display().to_string(),
+        dry_run: args.dry_run,
+        ..Default::default()
+    }));
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let _socket = ipc::serve(&lianctl_core::ipc::socket_path(), Arc::clone(&status), cmd_tx)?;
 

@@ -38,6 +38,9 @@ pub enum Response {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Status {
     pub version: String,
+    /// "starting", "running", or "reopening <device>".
+    #[serde(default)]
+    pub phase: String,
     pub uptime_s: u64,
     pub config: String,
     pub dry_run: bool,

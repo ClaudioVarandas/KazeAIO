@@ -202,8 +202,9 @@ fn status(json: bool) -> Result<()> {
     }
     let up = st.uptime_s;
     println!(
-        "lianctld {} · up {}h{:02}m · {}{}",
+        "lianctld {} · {} · up {}h{:02}m · {}{}",
         st.version,
+        if st.phase.is_empty() { "running" } else { &st.phase },
         up / 3600,
         up % 3600 / 60,
         st.config,

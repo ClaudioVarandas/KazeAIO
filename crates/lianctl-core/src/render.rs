@@ -106,16 +106,45 @@ const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 /// Decode an image file, centre-crop it to a square and scale it to `side`.
 /// Round fan screens show the inscribed circle; the corners are simply unseen.
 pub fn load_square(path: &std::path::Path, side: u32) -> Result<RgbImage> {
+    load_square_aligned(path, side, Align::Center)
+}
+
+/// Which part of a non-square image survives the square crop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Align {
+    #[default]
+    Center,
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+/// Like [`load_square`], keeping the `align` side of the image. Honours the
+/// EXIF orientation (phone photos).
+pub fn load_square_aligned(path: &std::path::Path, side: u32, align: Align) -> Result<RgbImage> {
+    use image::ImageDecoder;
     let len = std::fs::metadata(path).with_context(|| format!("{}", path.display()))?.len();
     anyhow::ensure!(len <= MAX_SOURCE_BYTES, "{}: file too large", path.display());
-    let img = image::ImageReader::open(path)
+    let mut decoder = image::ImageReader::open(path)
         .with_context(|| format!("opening {}", path.display()))?
         .with_guessed_format()?
-        .decode()
+        .into_decoder()
+        .with_context(|| format!("{}: not a supported image", path.display()))?;
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder)
         .with_context(|| format!("decoding {}", path.display()))?;
+    img.apply_orientation(orientation);
     let (w, h) = (img.width(), img.height());
     let s = w.min(h);
-    let cropped = img.crop_imm((w - s) / 2, (h - s) / 2, s, s);
+    let (x, y) = match align {
+        Align::Center => ((w - s) / 2, (h - s) / 2),
+        Align::Top => ((w - s) / 2, 0),
+        Align::Bottom => ((w - s) / 2, h - s),
+        Align::Left => (0, (h - s) / 2),
+        Align::Right => (w - s, (h - s) / 2),
+    };
+    let cropped = img.crop_imm(x, y, s, s);
     Ok(cropped
         .resize_exact(side, side, image::imageops::FilterType::Lanczos3)
         .to_rgb8())

@@ -1,3 +1,5 @@
+mod images;
+
 use std::time::Duration;
 
 use anyhow::Result;
@@ -16,6 +18,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Manage screen images (/var/lib/lianctl/images).
+    Images {
+        #[command(subcommand)]
+        cmd: ImagesCmd,
+    },
     /// List supported devices on the bus (does not open them).
     List,
     /// Open every device, read identity and telemetry. Changes no settings.
@@ -46,6 +53,46 @@ enum Cmd {
     },
 }
 
+#[derive(Subcommand)]
+enum ImagesCmd {
+    /// Prepare images for the screens (480×480) and add them.
+    Add {
+        files: Vec<std::path::PathBuf>,
+        /// Part of the photo kept by the square crop.
+        #[arg(long, value_enum, default_value_t = AlignArg::Center)]
+        align: AlignArg,
+        /// Don't keep a copy of the original in /var/lib/lianctl/originals.
+        #[arg(long)]
+        no_original: bool,
+    },
+    /// List the images the screens rotate through.
+    List,
+    /// Remove images (and their saved originals) by file name.
+    Rm { names: Vec<String> },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum AlignArg {
+    Center,
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl From<AlignArg> for core::render::Align {
+    fn from(a: AlignArg) -> Self {
+        use core::render::Align;
+        match a {
+            AlignArg::Center => Align::Center,
+            AlignArg::Top => Align::Top,
+            AlignArg::Bottom => Align::Bottom,
+            AlignArg::Left => Align::Left,
+            AlignArg::Right => Align::Right,
+        }
+    }
+}
+
 fn main() -> Result<()> {
     // Die quietly on a closed pipe (`lianctl status | head`) instead of panicking.
     // SAFETY: restoring the default disposition before any threads exist.
@@ -67,6 +114,14 @@ fn main() -> Result<()> {
     }
     match cli.cmd {
         Cmd::Preview { image, out, size, hud } => preview(&image, &out, size, &hud),
+        Cmd::Images { cmd } => match cmd {
+            ImagesCmd::Add { files, align, no_original } => {
+                anyhow::ensure!(!files.is_empty(), "give one or more image files");
+                images::add(&files, align.into(), !no_original)
+            }
+            ImagesCmd::List => images::list(),
+            ImagesCmd::Rm { names } => images::rm(&names),
+        },
         Cmd::Status => status(cli.json),
         Cmd::Reload => reload(),
         Cmd::List => list(cli.json),

@@ -11,7 +11,7 @@ fan curves, LCD rendering and UI, is ours.
 | Path | Purpose |
 |---|---|
 | `crates/lianctl-core` | Adapter: the only code that touches upstream crates |
-| `crates/lianctl` | CLI (`status`, `reload`, `list`, `probe`, `identify`) |
+| `crates/lianctl` | CLI (`status`, `reload`, `images`, `preview`, `list`, `probe`, `identify`) |
 | `crates/lianctld` | Curve daemon: sensors → curves → fans/pump |
 | `packaging/udev` | Device access for group `lianctl` |
 | `packaging/systemd` | User service for `lianctld` (starts at login) |
@@ -103,8 +103,15 @@ Log in again for the group to apply. Then edit `/etc/lianctl/config.toml` with s
 The fan LCDs and the AIO screen can show images, as a slideshow with an optional neon
 temperature HUD.
 
-1. Put jpg, png or webp files in `/var/lib/lianctl/images`. Members of group `lianctl` can
-   write there without sudo.
+1. Add images (jpg, png or webp). Members of group `lianctl` can do this without sudo:
+   ```sh
+   lianctl images add ~/Downloads/*.jpg        # → 480×480, original copied to ../originals
+   lianctl images add photo.jpg --align top    # keep the top of the photo in the square
+   lianctl images list
+   lianctl images rm photo.jpg                 # also removes its saved original
+   ```
+   Your source files are never moved or deleted. Plain copies into the folder work too, but
+   unprepared photos are slower to rotate.
 2. Add `[[screen]]` entries to the config (see the commented examples in the default config):
    ```toml
    [[screen]]

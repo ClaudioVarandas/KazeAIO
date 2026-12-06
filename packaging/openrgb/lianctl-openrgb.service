@@ -8,6 +8,8 @@ After=systemd-modules-load.service suspend.target hibernate.target hybrid-sleep.
 
 [Service]
 Type=oneshot
+# OpenRGB writes ./logs relative to the working directory.
+WorkingDirectory=/etc/lianctl/openrgb
 # The SMBus (RAM) can need a moment after resume.
 ExecStartPre=/bin/sleep 2
 ExecStart=/usr/bin/openrgb --config /etc/lianctl/openrgb --noautoconnect --profile lianctl-red

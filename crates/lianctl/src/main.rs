@@ -206,6 +206,9 @@ fn status(json: bool) -> Result<()> {
         st.config,
         if st.dry_run { " · DRY RUN" } else { "" }
     );
+    if st.resumes + st.reopens > 0 {
+        println!("resumes: {} · device reopens: {}", st.resumes, st.reopens);
+    }
     println!("\nSENSORS");
     for s in &st.sensors {
         let v = match s.celsius {

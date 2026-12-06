@@ -41,6 +41,12 @@ pub struct Status {
     pub uptime_s: u64,
     pub config: String,
     pub dry_run: bool,
+    /// Suspend/resume cycles seen.
+    #[serde(default)]
+    pub resumes: u32,
+    /// Times the devices had to be reopened.
+    #[serde(default)]
+    pub reopens: u32,
     pub sensors: Vec<SensorStatus>,
     pub outputs: Vec<OutputStatus>,
 }

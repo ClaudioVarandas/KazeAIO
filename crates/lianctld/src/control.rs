@@ -24,6 +24,21 @@ const RPM_POLL: Duration = Duration::from_secs(5);
 const HEARTBEAT_LOG: Duration = Duration::from_secs(600);
 /// Log immediately when any output moved this many points since the last log.
 const LOG_DELTA: f32 = 5.0;
+/// Wall time (CLOCK_BOOTTIME) running ahead of CLOCK_MONOTONIC by more than
+/// this between ticks means the machine was suspended.
+const SUSPEND_GAP: Duration = Duration::from_secs(5);
+/// Consecutive failed ticks on any output before the devices are reopened.
+const REOPEN_AFTER_FAILURES: u32 = 5;
+/// After resume/reopen, log every tick (with RPM) for this long.
+const VERIFY_WINDOW: Duration = Duration::from_secs(30);
+
+/// Time since boot including suspend (Instant/CLOCK_MONOTONIC excludes it).
+fn boottime() -> Duration {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: valid out-pointer; CLOCK_BOOTTIME always exists on Linux.
+    unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut ts) };
+    Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+}
 
 // ── Hardware ───────────────────────────────────────────────────────────
 
@@ -40,8 +55,16 @@ fn needs(cfg: &Config) -> (bool, bool) {
 }
 
 impl Hardware {
+    pub fn none() -> Self {
+        Hardware { aio: None, tl: None }
+    }
+
     pub fn open(cfg: &Config, stop: &AtomicBool) -> Result<Self> {
         let (needs_tl, needs_aio) = needs(cfg);
+        Self::open_needed(needs_tl, needs_aio, stop)
+    }
+
+    fn open_needed(needs_tl: bool, needs_aio: bool, stop: &AtomicBool) -> Result<Self> {
         let mut hw = Hardware { aio: None, tl: None };
         for info in lianctl_core::discover()? {
             let slot = match info.kind {
@@ -79,10 +102,11 @@ impl Hardware {
     }
 
     fn write(&self, target: Target, pct: f32) -> Result<()> {
+        let missing = || anyhow::anyhow!("device not open");
         match target {
-            Target::TlPort { port } => self.tl.as_ref().unwrap().set_port_percent(port, pct),
-            Target::AioFan => self.aio.as_ref().unwrap().set_aio_fan_percent(pct),
-            Target::AioPump => self.aio.as_ref().unwrap().set_pump_percent(pct),
+            Target::TlPort { port } => self.tl.as_ref().ok_or_else(missing)?.set_port_percent(port, pct),
+            Target::AioFan => self.aio.as_ref().ok_or_else(missing)?.set_aio_fan_percent(pct),
+            Target::AioPump => self.aio.as_ref().ok_or_else(missing)?.set_pump_percent(pct),
         }
     }
 
@@ -154,6 +178,11 @@ pub struct Controller {
     last_rpm_poll: Option<Instant>,
     last_log: Option<(Instant, Vec<f32>)>,
     status: Arc<Mutex<Status>>,
+    /// Devices the current config needs: (TL controller, AIO).
+    needs: (bool, bool),
+    verbose_until: Option<Instant>,
+    resumes: u32,
+    reopens: u32,
 }
 
 impl Controller {
@@ -177,6 +206,10 @@ impl Controller {
             last_rpm_poll: None,
             last_log: None,
             status,
+            needs: needs(cfg),
+            verbose_until: None,
+            resumes: 0,
+            reopens: 0,
         };
         c.apply_config(cfg)?;
         Ok(c)
@@ -221,6 +254,7 @@ impl Controller {
         }
         self.interval = Duration::from_millis(cfg.interval_ms);
         self.on_exit = cfg.on_exit_percent;
+        self.needs = needs(cfg);
         Ok(())
     }
 
@@ -234,17 +268,65 @@ impl Controller {
             .collect()
     }
 
+    /// Claim control: TL ports out of motherboard-PWM mode, AIO in software
+    /// cooling mode. Needed at start and again whenever the firmware may
+    /// have reset (resume, reopen).
     pub fn start(&mut self) -> Result<()> {
         if self.dry_run {
             return Ok(());
         }
         for port in self.tl_ports() {
-            self.hw.tl.as_ref().unwrap().take_port(port)?;
+            self.hw.tl.as_ref().context("TL controller not open")?.take_port(port)?;
         }
         if let Some(aio) = &self.hw.aio {
             aio.set_software_cooling(true)?;
         }
         Ok(())
+    }
+
+    fn on_resume(&mut self, slept: Duration, stop: &AtomicBool) {
+        self.resumes += 1;
+        info!("resume detected (suspended ~{:.0} s) — re-claiming devices", slept.as_secs_f32());
+        // Temperatures moved while asleep; don't blend with stale values.
+        for s in self.sensors.values_mut() {
+            s.ema.reset();
+        }
+        self.verbose_until = Some(Instant::now() + VERIFY_WINDOW);
+        if let Err(e) = self.start() {
+            warn!("re-claim after resume failed: {e:#} — reopening devices");
+            self.reopen(stop);
+        }
+    }
+
+    /// Drop and reopen every device; retries until it works or we're stopped.
+    fn reopen(&mut self, stop: &AtomicBool) {
+        self.reopens += 1;
+        warn!("reopening devices (attempt series #{})", self.reopens);
+        self.hw = Hardware::none(); // drop handles + upstream reader threads
+        let mut delay = Duration::from_secs(1);
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(delay);
+            let (tl, aio) = self.needs;
+            match Hardware::open_needed(tl, aio, stop) {
+                Ok(hw) => {
+                    self.hw = hw;
+                    match self.start() {
+                        Ok(()) => {
+                            info!("devices reopened and re-claimed");
+                            for o in &mut self.outputs {
+                                o.write_failures = 0;
+                            }
+                            self.verbose_until = Some(Instant::now() + VERIFY_WINDOW);
+                            return;
+                        }
+                        Err(e) => warn!("re-claim after reopen failed: {e:#}"),
+                    }
+                    self.hw = Hardware::none();
+                }
+                Err(e) => warn!("reopen failed: {e:#}"),
+            }
+            delay = (delay * 2).min(Duration::from_secs(15));
+        }
     }
 
     fn reload(&mut self) -> Result<String> {
@@ -280,13 +362,29 @@ impl Controller {
 
     pub fn run(&mut self, stop: &AtomicBool, commands: &Receiver<Command>) -> Result<()> {
         let mut last = Instant::now();
+        let mut last_boot = boottime();
         let mut first = true;
         while !stop.load(Ordering::Relaxed) {
             let now = Instant::now();
-            let dt = if first { 0.0 } else { now.duration_since(last).as_secs_f32() };
+            let boot = boottime();
+            let mono_dt = now.duration_since(last);
+            let slept = (boot - last_boot).saturating_sub(mono_dt);
+            if !first && slept > SUSPEND_GAP {
+                self.on_resume(slept, stop);
+            }
+            let dt = if first { 0.0 } else { mono_dt.as_secs_f32() };
             last = now;
+            last_boot = boot;
             self.tick(dt);
             first = false;
+
+            if !self.dry_run
+                && self.outputs.iter().any(|o| o.write_failures >= REOPEN_AFTER_FAILURES)
+            {
+                self.reopen(stop);
+                last = Instant::now();
+                last_boot = boottime();
+            }
 
             let deadline = now + self.interval;
             while !stop.load(Ordering::Relaxed) && Instant::now() < deadline {
@@ -370,19 +468,20 @@ impl Controller {
             }
         }
 
-        if self.last_rpm_poll.is_none_or(|t| t.elapsed() >= RPM_POLL) {
+        let verifying = self.verbose_until.is_some_and(|t| Instant::now() < t);
+        if verifying || self.last_rpm_poll.is_none_or(|t| t.elapsed() >= RPM_POLL) {
             self.last_rpm_poll = Some(Instant::now());
             for o in &mut self.outputs {
                 o.rpm = self.hw.rpm(o.target);
             }
         }
 
-        self.log_line();
+        self.log_line(verifying);
         self.publish();
     }
 
     /// Info-level line on start, after big moves, and every few minutes.
-    fn log_line(&mut self) {
+    fn log_line(&mut self, verifying: bool) {
         let pcts: Vec<f32> =
             self.outputs.iter().map(|o| o.governor.current().unwrap_or(0.0)).collect();
         let due = match &self.last_log {
@@ -403,8 +502,13 @@ impl Controller {
             .collect();
         let outs: Vec<String> =
             self.outputs.iter().zip(&pcts).map(|(o, p)| format!("{}={p:.0}%", o.name)).collect();
-        let line = format!("{} | {}", temps.join(" "), outs.join(" "));
-        if due || self.dry_run {
+        let mut line = format!("{} | {}", temps.join(" "), outs.join(" "));
+        if verifying {
+            let rpm: Vec<String> =
+                self.outputs.iter().map(|o| format!("{}={:?}", o.name, o.rpm)).collect();
+            line = format!("[verify] {line} | rpm {}", rpm.join(" "));
+        }
+        if due || self.dry_run || verifying {
             info!("{line}");
             self.last_log = Some((Instant::now(), pcts));
         } else {
@@ -418,6 +522,8 @@ impl Controller {
             uptime_s: self.started.elapsed().as_secs(),
             config: self.config_path.clone(),
             dry_run: self.dry_run,
+            resumes: self.resumes,
+            reopens: self.reopens,
             sensors: self
                 .sensors
                 .iter()

@@ -1,3 +1,5 @@
+mod render;
+
 use std::time::Duration;
 
 use anyhow::Result;
@@ -20,6 +22,12 @@ enum Cmd {
     List,
     /// Open every device, read identity and telemetry. Changes no settings.
     Probe,
+    /// Show "port-fan" numbers on every fan LCD to map them physically.
+    Identify {
+        /// Also save the rendered cards as JPEGs in this directory.
+        #[arg(long)]
+        save: Option<std::path::PathBuf>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -35,6 +43,7 @@ fn main() -> Result<()> {
     match cli.cmd {
         Cmd::List => list(cli.json),
         Cmd::Probe => probe(cli.json),
+        Cmd::Identify { save } => identify(save),
     }
 }
 
@@ -132,4 +141,35 @@ fn print_device(dev: &core::Device, ready: bool, t: &core::Telemetry) {
         println!("    rgb zones: {}", t.rgb_zones.len());
     }
     println!();
+}
+
+fn identify(save: Option<std::path::PathBuf>) -> Result<()> {
+    let font = render::load_font()?;
+    let mut devices = core::discover()?;
+    core::identify_fan_lcds(&mut devices);
+    let mut lcds: Vec<_> = devices.into_iter().filter(|d| d.kind == Kind::FanLcd).collect();
+    lcds.sort_by_key(|d| d.chain_slot);
+    if lcds.is_empty() {
+        anyhow::bail!("no fan LCDs found");
+    }
+    if let Some(dir) = &save {
+        std::fs::create_dir_all(dir)?;
+    }
+    for info in lcds {
+        let Some((port, index)) = info.chain_slot else {
+            println!("? {} [{}]: chain position unknown, skipped", info.name, info.usb_path);
+            continue;
+        };
+        let fan = index + 1;
+        let path = info.usb_path.clone();
+        let mut dev = core::open(info)?;
+        let size = dev.lcd_size().unwrap_or((400, 400));
+        let jpeg = render::identify_card(size, &font, port, fan)?;
+        if let Some(dir) = &save {
+            std::fs::write(dir.join(format!("port{port}-fan{fan}.jpg")), &jpeg)?;
+        }
+        dev.show_jpeg(&jpeg)?;
+        println!("✓ porta {port}, fan {fan}  →  ecrã [{path}] mostra \"{port}-{fan}\"");
+    }
+    Ok(())
 }

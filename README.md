@@ -11,7 +11,7 @@ fan curves, LCD rendering and UI, is ours.
 | Path | Purpose |
 |---|---|
 | `crates/lianctl-core` | Adapter: the only code that touches upstream crates |
-| `crates/lianctl` | CLI (`list`, `probe`) |
+| `crates/lianctl` | CLI (`list`, `probe`, `identify`) |
 | `crates/lianctld` | Curve daemon: sensors → curves → fans/pump |
 | `packaging/udev` | Rules for non-root access |
 | `packaging/systemd` | User service for `lianctld` |
@@ -39,6 +39,7 @@ Build dependencies on Arch: `libusb`, `libjpeg-turbo`, `systemd-libs`, `pkgconf`
 cargo run -p lianctl -- list          # bus scan, opens nothing
 cargo run -p lianctl -- probe         # open devices, read firmware and telemetry
 cargo run -p lianctl -- probe --json
+cargo run -p lianctl -- identify      # show "port-fan" on every fan LCD
 RUST_LOG=debug cargo run -p lianctl -- probe
 ```
 

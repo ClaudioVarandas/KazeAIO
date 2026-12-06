@@ -199,6 +199,24 @@ impl Device {
         t
     }
 
+    // ── LCD ────────────────────────────────────────────────────────────
+
+    /// Screen size, if the device has one.
+    pub fn lcd_size(&self) -> Option<(u32, u32)> {
+        let s = self.inner.lcd.as_ref()?.screen_info();
+        Some((s.width, s.height))
+    }
+
+    /// Show a still JPEG (sized to [`Device::lcd_size`]) until replaced.
+    pub fn show_jpeg(&mut self, jpeg: &[u8]) -> Result<()> {
+        let name = self.info.name.clone();
+        self.inner
+            .lcd
+            .as_mut()
+            .with_context(|| format!("{name} has no LCD"))?
+            .send_static_frame(jpeg)
+    }
+
     // ── Control ────────────────────────────────────────────────────────
 
     fn fan(&self) -> Result<&dyn lianli_devices::traits::FanDevice> {

@@ -225,25 +225,27 @@ points = [[50, 25], [65, 35], [75, 55], [85, 85], [90, 100]]
 
 # ── Outputs ────────────────────────────────────────────────────────────
 # TL controller ports as `lianctl probe` lists them (this hub uses 1..=3).
+# `lianctl identify` shows "port-fan" on each fan's LCD.
+# The 3 radiator fans have no LCD: they hang off the AIO's own fan header.
 [[output]]
 name = "radiator"
-target = { kind = "tl_port", port = 2 }   # 3 fans
+target = { kind = "aio_fan" }
 curves = ["radiator"]
 
 [[output]]
+name = "front"
+target = { kind = "tl_port", port = 2 }   # 3 LCD fans
+curves = ["case_gpu", "case_cpu"]
+
+[[output]]
 name = "bottom"
-target = { kind = "tl_port", port = 3 }     # 2 fans
+target = { kind = "tl_port", port = 3 }   # 2 LCD fans
 curves = ["case_gpu", "case_cpu"]
 
 [[output]]
 name = "rear"
-target = { kind = "tl_port", port = 1 }       # 1 fan
+target = { kind = "tl_port", port = 1 }   # 1 LCD fan
 curves = ["case_gpu", "case_cpu"]
-
-[[output]]
-name = "aio-fan"
-target = { kind = "aio_fan" }
-curves = ["radiator"]
 
 [[output]]
 name = "pump"

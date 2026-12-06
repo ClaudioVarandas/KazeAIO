@@ -27,6 +27,21 @@ pub struct Config {
     /// Hardware lighting effects. Optional; unset zones are left as they are.
     #[serde(default, rename = "rgb")]
     pub rgb: Vec<RgbCfg>,
+    /// Named curve sets (`lianctl profile <name>`). Optional.
+    #[serde(default, rename = "profile")]
+    pub profiles: BTreeMap<String, ProfileCfg>,
+    /// Profile used until one is picked with `lianctl profile`.
+    #[serde(default)]
+    pub default_profile: Option<String>,
+}
+
+/// A profile replaces the points of some curves; the others stay as defined
+/// in `[curves]`. An empty profile means "the curves as written".
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileCfg {
+    #[serde(default)]
+    pub curves: BTreeMap<String, Vec<[f32; 2]>>,
 }
 
 /// One hardware lighting effect on one zone (or one ring of it).
@@ -235,6 +250,33 @@ impl Config {
         Ok(cfg)
     }
 
+    /// Profile names, sorted.
+    pub fn profile_names(&self) -> Vec<String> {
+        self.profiles.keys().cloned().collect()
+    }
+
+    /// The profile to start in: `wanted` if it exists, else `default_profile`,
+    /// else none (base curves).
+    pub fn pick_profile(&self, wanted: Option<&str>) -> Option<String> {
+        wanted
+            .filter(|w| self.profiles.contains_key(*w))
+            .map(str::to_owned)
+            .or_else(|| self.default_profile.clone())
+    }
+
+    /// This config with `profile`'s curve points swapped in.
+    pub fn with_profile(&self, profile: Option<&str>) -> Result<Config> {
+        let mut cfg = self.clone();
+        if let Some(name) = profile {
+            let p = self.profiles.get(name).with_context(|| format!("no profile '{name}'"))?;
+            for (curve, points) in &p.curves {
+                cfg.curves.get_mut(curve).with_context(|| format!("profile '{name}': no curve '{curve}'"))?.points =
+                    points.clone();
+            }
+        }
+        Ok(cfg)
+    }
+
     pub fn parsed_curves(&self) -> Result<BTreeMap<String, Curve>> {
         self.curves
             .iter()
@@ -310,6 +352,23 @@ impl Config {
                 }
             }
         }
+        for (name, p) in &self.profiles {
+            if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                bail!("profile '{name}': use letters, digits, - or _");
+            }
+            for (curve, points) in &p.curves {
+                if !self.curves.contains_key(curve) {
+                    bail!("profile '{name}': unknown curve '{curve}'");
+                }
+                Curve::new(points.iter().map(|p| (p[0], p[1])).collect())
+                    .map_err(|e| anyhow::anyhow!("profile '{name}' curve '{curve}': {e}"))?;
+            }
+        }
+        if let Some(d) = &self.default_profile {
+            if !self.profiles.contains_key(d) {
+                bail!("default_profile '{d}' is not defined");
+            }
+        }
         let mut zones = std::collections::HashSet::new();
         for r in &self.rgb {
             let what = format!("rgb {:?} {:?}", r.target, r.scope);
@@ -359,6 +418,8 @@ pub const DEFAULT_CONFIG: &str = r##"# lianctl configuration
 interval_ms = 1000
 # Every output goes here when the daemon stops (Ctrl-C, systemctl stop).
 on_exit_percent = 70
+# Profile used until you pick one with `lianctl profile <name>` (the pick is remembered).
+default_profile = "balance"
 
 # ── Sensors ────────────────────────────────────────────────────────────
 [sensors.coolant]
@@ -445,6 +506,24 @@ ramp_down = 2
 # target = { kind = "fan_lcd", port = 2, fan = 1 }
 # images = "/var/lib/lianctl/images/neon-sign.jpg"
 
+# ── Profiles ───────────────────────────────────────────────────────────
+# `lianctl profile silent|balance|performance`. A profile replaces the points
+# of the curves it lists; balance uses the curves above as written. Output
+# min/max limits (e.g. pump min 40%) still apply.
+[profile.balance]
+
+[profile.silent.curves]
+radiator = [[28, 20], [32, 30], [35, 45], [38, 65], [42, 100]]
+pump     = [[30, 40], [35, 45], [39, 60], [43, 100]]
+case_gpu = [[45, 20], [60, 30], [70, 50], [78, 75], [85, 100]]
+case_cpu = [[55, 20], [70, 30], [80, 50], [88, 80], [92, 100]]
+
+[profile.performance.curves]
+radiator = [[24, 35], [28, 50], [31, 65], [34, 85], [37, 100]]
+pump     = [[26, 55], [31, 65], [35, 80], [38, 100]]
+case_gpu = [[35, 35], [50, 50], [60, 70], [70, 90], [78, 100]]
+case_cpu = [[45, 35], [60, 50], [70, 70], [80, 95], [85, 100]]
+
 # --- Lighting (optional) ----------------------------------------------------
 # Effects run in the controllers' firmware and are re-sent after boot,
 # resume and USB resets. Targets: tl_port {port}, all_tl, aio_pump, aio_fans.
@@ -473,6 +552,36 @@ ramp_down = 2
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profiles_swap_curve_points() {
+        let cfg: Config = toml::from_str(DEFAULT_CONFIG).unwrap();
+        cfg.validate().unwrap();
+        assert_eq!(cfg.profile_names(), ["balance", "performance", "silent"]);
+        assert_eq!(cfg.pick_profile(None).as_deref(), Some("balance"));
+        assert_eq!(cfg.pick_profile(Some("silent")).as_deref(), Some("silent"));
+        assert_eq!(cfg.pick_profile(Some("gone")).as_deref(), Some("balance"));
+
+        let bal = cfg.with_profile(Some("balance")).unwrap();
+        assert_eq!(bal.curves["radiator"].points, cfg.curves["radiator"].points);
+        let perf = cfg.with_profile(Some("performance")).unwrap();
+        let at = |c: &Config, curve: &str, t: f32| c.parsed_curves().unwrap()[curve].eval(t);
+        assert!(at(&perf, "radiator", 32.0) > at(&bal, "radiator", 32.0));
+        let silent = cfg.with_profile(Some("silent")).unwrap();
+        assert!(at(&silent, "radiator", 32.0) < at(&bal, "radiator", 32.0));
+        assert_eq!(silent.curves["radiator"].sensor, "coolant"); // only points change
+        assert!(cfg.with_profile(Some("nope")).is_err());
+
+        let mut bad = cfg.clone();
+        bad.default_profile = Some("nope".into());
+        assert!(bad.validate().is_err());
+        let mut bad = cfg.clone();
+        bad.profiles.get_mut("silent").unwrap().curves.insert("ghost".into(), vec![[30.0, 50.0]]);
+        assert!(bad.validate().is_err());
+        let mut bad = cfg.clone();
+        bad.profiles.get_mut("silent").unwrap().curves.insert("pump".into(), vec![[30.0, 150.0]]);
+        assert!(bad.validate().is_err());
+    }
 
     #[test]
     fn rgb_parse_and_validate() {

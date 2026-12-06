@@ -45,6 +45,11 @@ enum Cmd {
     Status,
     /// Make the daemon re-read its config file (no restart, no speed jumps).
     Reload,
+    /// Show the active fan profile, or switch to another (remembered).
+    Profile { name: Option<String> },
+    /// Every fan and the pump at 100% for a while (e.g. 10m, 90s, 1h), then
+    /// back to the profile. `off` cancels.
+    Boost { duration: String },
     /// Show "port-fan" numbers on every fan LCD to map them physically.
     Identify {
         /// Also save the rendered cards as JPEGs in this directory.
@@ -124,6 +129,9 @@ fn main() -> Result<()> {
         },
         Cmd::Status => status(cli.json),
         Cmd::Reload => reload(),
+        Cmd::Profile { name: None } => profile_show(),
+        Cmd::Profile { name: Some(name) } => send(&core::ipc::Request::Profile { name }),
+        Cmd::Boost { duration } => send(&core::ipc::Request::Boost { seconds: parse_duration(&duration)? }),
         Cmd::List => list(cli.json),
         Cmd::Probe => probe(cli.json),
         Cmd::Identify { save } => identify(save),
@@ -278,6 +286,12 @@ fn status(json: bool) -> Result<()> {
         st.config,
         if st.dry_run { " · DRY RUN" } else { "" }
     );
+    if let Some(p) = &st.profile {
+        let boost = st.boost_left_s.map(|l| format!(" · BOOST {} left", fmt_left(l))).unwrap_or_default();
+        println!("profile: {p}{boost}");
+    } else if let Some(l) = st.boost_left_s {
+        println!("BOOST {} left", fmt_left(l));
+    }
     if st.resumes + st.reopens > 0 {
         println!("resumes: {} · device reopens: {}", st.resumes, st.reopens);
     }
@@ -321,15 +335,71 @@ fn status(json: bool) -> Result<()> {
 }
 
 fn reload() -> Result<()> {
-    use core::ipc::{Request, Response};
-    match core::ipc::request(&Request::Reload)? {
+    send(&core::ipc::Request::Reload)
+}
+
+/// Send a state-changing request; print the daemon's answer.
+fn send(req: &core::ipc::Request) -> Result<()> {
+    use core::ipc::Response;
+    match core::ipc::request(req)? {
         Response::Ok { message } => {
             println!("✓ {message}");
             Ok(())
         }
-        Response::Error { message } => anyhow::bail!("reload failed: {message}"),
+        Response::Error { message } => anyhow::bail!("{message}"),
         Response::Status(_) => anyhow::bail!("unexpected reply"),
     }
+}
+
+fn profile_show() -> Result<()> {
+    use core::ipc::{Request, Response};
+    let Response::Status(st) = core::ipc::request(&Request::Status)? else {
+        anyhow::bail!("unexpected reply");
+    };
+    if st.profiles.is_empty() {
+        println!("no profiles defined in {}", st.config);
+        return Ok(());
+    }
+    for p in &st.profiles {
+        let mark = if st.profile.as_deref() == Some(p.as_str()) { "●" } else { " " };
+        println!("{mark} {p}");
+    }
+    if let Some(left) = st.boost_left_s {
+        println!("\nboost: {} left", fmt_left(left));
+    }
+    Ok(())
+}
+
+fn fmt_left(s: u64) -> String {
+    if s >= 60 { format!("{}m{:02}s", s / 60, s % 60) } else { format!("{s}s") }
+}
+
+/// "10m", "90s", "1h", "2h30m", "45" (seconds), "off".
+fn parse_duration(s: &str) -> Result<u64> {
+    let s = s.trim().to_ascii_lowercase();
+    if matches!(s.as_str(), "off" | "stop" | "cancel" | "0") {
+        return Ok(0);
+    }
+    if let Ok(n) = s.parse::<u64>() {
+        return Ok(n);
+    }
+    let (mut total, mut num) = (0u64, String::new());
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            num.push(c);
+            continue;
+        }
+        let n: u64 = num.parse().map_err(|_| anyhow::anyhow!("bad duration '{s}' (try 10m, 90s, 1h)"))?;
+        num.clear();
+        total += n * match c {
+            'h' => 3600,
+            'm' => 60,
+            's' => 1,
+            _ => anyhow::bail!("bad duration '{s}' (try 10m, 90s, 1h)"),
+        };
+    }
+    anyhow::ensure!(num.is_empty() && total > 0, "bad duration '{s}' (try 10m, 90s, 1h)");
+    Ok(total)
 }
 
 fn preview(image: &std::path::Path, out: &std::path::Path, size: u32, hud: &[String]) -> Result<()> {
@@ -352,4 +422,22 @@ fn preview(image: &std::path::Path, out: &std::path::Path, size: u32, hud: &[Str
     std::fs::write(out, core::render::encode_for_screen(&img, q, limit)?)?;
     println!("wrote {} ({size}x{size})", out.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_duration;
+
+    #[test]
+    fn durations() {
+        assert_eq!(parse_duration("10m").unwrap(), 600);
+        assert_eq!(parse_duration("90s").unwrap(), 90);
+        assert_eq!(parse_duration("1h").unwrap(), 3600);
+        assert_eq!(parse_duration("2h30m").unwrap(), 9000);
+        assert_eq!(parse_duration("45").unwrap(), 45);
+        assert_eq!(parse_duration("off").unwrap(), 0);
+        assert!(parse_duration("10x").is_err());
+        assert!(parse_duration("m").is_err());
+        assert!(parse_duration("10m5").is_err());
+    }
 }

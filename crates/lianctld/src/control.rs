@@ -195,6 +195,22 @@ pub struct Controller {
     screen_cmds: Option<std::sync::mpsc::Sender<ScreenCmd>>,
     /// Lighting effects, re-applied whenever devices are (re)claimed.
     rgb: Vec<lianctl_core::config::RgbCfg>,
+    /// Config as written (profiles are applied on top of it).
+    base_cfg: Config,
+    profile: Option<String>,
+    boost_until: Option<Instant>,
+    /// Remembers the picked profile across restarts.
+    state_path: std::path::PathBuf,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct SavedState {
+    #[serde(default)]
+    profile: Option<String>,
+}
+
+fn load_state(path: &std::path::Path) -> SavedState {
+    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 impl Controller {
@@ -203,8 +219,15 @@ impl Controller {
         hw: Hardware,
         dry_run: bool,
         config_path: String,
+        state_path: std::path::PathBuf,
         status: Arc<Mutex<Status>>,
     ) -> Result<Self> {
+        let profile = cfg.pick_profile(load_state(&state_path).profile.as_deref());
+        let base_cfg = cfg.clone();
+        let cfg = &cfg.with_profile(profile.as_deref())?;
+        if let Some(p) = &profile {
+            info!("profile: {p}");
+        }
         let mut c = Self {
             hw,
             dry_run,
@@ -226,6 +249,10 @@ impl Controller {
             aio_screen: None,
             screen_cmds: None,
             rgb: cfg.rgb.clone(),
+            base_cfg,
+            profile,
+            boost_until: None,
+            state_path,
         };
         c.apply_config(cfg)?;
         Ok(c)
@@ -455,14 +482,54 @@ impl Controller {
         }
     }
 
+    fn set_profile(&mut self, name: &str) -> Result<String> {
+        if !self.base_cfg.profiles.contains_key(name) {
+            let names = self.base_cfg.profile_names();
+            if names.is_empty() {
+                bail!("no profiles defined in {}", self.config_path);
+            }
+            bail!("no profile '{name}' (have: {})", names.join(", "));
+        }
+        let cfg = self.base_cfg.with_profile(Some(name))?;
+        self.apply_config(&cfg)?; // outputs keep their speed and ramp to the new curves
+        self.profile = Some(name.to_owned());
+        self.last_log = None;
+        let saved = SavedState { profile: self.profile.clone() };
+        if let Err(e) = std::fs::write(&self.state_path, serde_json::to_string(&saved)?) {
+            warn!("could not remember the profile in {}: {e}", self.state_path.display());
+        }
+        info!("profile: {name}");
+        self.publish();
+        Ok(format!("profile {name}"))
+    }
+
+    fn boost(&mut self, seconds: u64) -> Result<String> {
+        if seconds == 0 {
+            let was = self.boost_until.take().is_some();
+            info!("boost cancelled");
+            return Ok(if was { "boost cancelled".into() } else { "no boost running".into() });
+        }
+        anyhow::ensure!(seconds <= 24 * 3600, "boost is limited to 24 h");
+        self.boost_until = Some(Instant::now() + Duration::from_secs(seconds));
+        info!("boost: every output at 100% for {seconds} s");
+        Ok(format!("boost for {}", fmt_secs(seconds)))
+    }
+
     fn reload(&mut self) -> Result<String> {
-        let cfg = Config::load(std::path::Path::new(&self.config_path))?;
+        let base = Config::load(std::path::Path::new(&self.config_path))?;
+        let profile = base.pick_profile(self.profile.as_deref());
+        let cfg = base.with_profile(profile.as_deref())?;
         let (needs_tl, needs_aio) = needs(&cfg);
         if (needs_tl && self.hw.tl.is_none()) || (needs_aio && self.hw.aio.is_none()) {
             bail!("new config needs a device that is not open — restart lianctld instead");
         }
         let before = self.tl_ports();
         self.apply_config(&cfg)?;
+        self.base_cfg = base;
+        if profile != self.profile {
+            info!("profile: {}", profile.as_deref().unwrap_or("(none)"));
+        }
+        self.profile = profile;
         let after = self.tl_ports();
         if !self.dry_run {
             let tl = self.hw.tl.as_ref();
@@ -533,6 +600,12 @@ impl Controller {
                         Command::Reload(reply) => {
                             let _ = reply.send(self.reload().map_err(|e| format!("{e:#}")));
                         }
+                        Command::Profile(name, reply) => {
+                            let _ = reply.send(self.set_profile(&name).map_err(|e| format!("{e:#}")));
+                        }
+                        Command::Boost(secs, reply) => {
+                            let _ = reply.send(self.boost(secs).map_err(|e| format!("{e:#}")));
+                        }
                     }
                 }
                 std::thread::sleep(Duration::from_millis(50));
@@ -573,6 +646,12 @@ impl Controller {
             }
         }
 
+        if self.boost_until.is_some_and(|t| Instant::now() >= t) {
+            self.boost_until = None;
+            info!("boost over — back to the curves");
+            self.last_log = None;
+        }
+        let boosting = self.boost_until.is_some();
         let temps: BTreeMap<&str, Option<f32>> =
             self.sensors.iter().map(|(n, s)| (n.as_str(), s.value)).collect();
         let demand = |curve_sensor: &BTreeMap<String, String>, cname: &str, c: &Curve, off: f32| {
@@ -588,7 +667,9 @@ impl Controller {
                 o.curves.iter().map(|(n, c)| demand(cs, n, c, off)).fold(0.0_f32, f32::max)
             };
             let lost = o.curves.iter().any(|(n, _)| temps[cs[n].as_str()].is_none());
-            let pct = if lost { o.governor.failsafe() } else { o.governor.step(eval, dt).round() };
+            // Boost and lost sensors: 100% at once; afterwards the governor
+            // ramps down from there at ramp_down.
+            let pct = if lost || boosting { o.governor.failsafe() } else { o.governor.step(eval, dt).round() };
             if self.dry_run {
                 continue;
             }
@@ -698,6 +779,11 @@ impl Controller {
                     write_failures: o.write_failures,
                 })
                 .collect(),
+            profile: self.profile.clone(),
+            profiles: self.base_cfg.profile_names(),
+            boost_left_s: self
+                .boost_until
+                .map(|t| t.saturating_duration_since(Instant::now()).as_secs()),
         };
         *self.status.lock().unwrap() = status;
     }
@@ -716,5 +802,13 @@ impl Controller {
         if let Some(aio) = &self.hw.aio {
             let _ = aio.set_software_cooling(false);
         }
+    }
+}
+
+fn fmt_secs(s: u64) -> String {
+    match s {
+        s if s % 3600 == 0 => format!("{} h", s / 3600),
+        s if s % 60 == 0 => format!("{} min", s / 60),
+        s => format!("{s} s"),
     }
 }

@@ -98,6 +98,20 @@ The install script:
 Log in again for the group to apply. Then edit `/etc/lianctl/config.toml` with sudo and run
 `lianctl reload`. Logs: `journalctl -u lianctld -f`.
 
+### Profiles and boost
+
+```sh
+lianctl profile                 # list profiles, ● marks the active one
+lianctl profile silent          # switch; remembered across restarts and reboots
+lianctl boost 10m               # every fan and the pump at 100% for 10 min (also 90s, 1h, off)
+```
+
+A profile replaces the points of the curves it lists. Curves it doesn't list stay as written in
+`[curves]`. The default config defines `silent`, `balance` (the curves as written) and
+`performance`. Speeds ramp to a new profile at the outputs' `ramp_up`/`ramp_down`, and the
+outputs' min/max limits still apply. The picked profile is stored in
+`/var/lib/lianctl/state.json`; `default_profile` is used until you pick one.
+
 ### Screens
 
 The fan LCDs and the AIO screen can show images, as a slideshow with an optional neon

@@ -1364,6 +1364,7 @@ dependencies = [
  "lianctl-core",
  "libc",
  "nvml-wrapper",
+ "serde",
  "serde_json",
  "tracing",
  "tracing-subscriber",

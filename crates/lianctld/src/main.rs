@@ -101,7 +101,14 @@ fn run(args: Args) -> Result<()> {
         Hardware::open(&cfg, &stop)?
     };
     let config_path = path.display().to_string();
-    let mut ctl = Controller::new(&cfg, hw, dry_run, config_path, status)?;
+    // systemd sets STATE_DIRECTORY (StateDirectory=lianctl); otherwise keep
+    // the state next to the config.
+    let state_path = std::env::var_os("STATE_DIRECTORY")
+        .map(PathBuf::from)
+        .or_else(|| path.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_default()
+        .join(if std::env::var_os("STATE_DIRECTORY").is_some() { "state.json" } else { "lianctl-state.json" });
+    let mut ctl = Controller::new(&cfg, hw, dry_run, config_path, state_path, status)?;
     ctl.start()?;
     // Always started (idle without screens) so `reload` can add some later.
     if !dry_run {

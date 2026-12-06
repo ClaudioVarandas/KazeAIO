@@ -56,6 +56,10 @@ pub enum Request {
     Status,
     /// Re-read the config file and apply it without restarting.
     Reload,
+    /// Switch curve profile (remembered across restarts).
+    Profile { name: String },
+    /// Every output to 100% for `seconds`, then back to the profile. 0 cancels.
+    Boost { seconds: u64 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,6 +87,14 @@ pub struct Status {
     pub reopens: u32,
     pub sensors: Vec<SensorStatus>,
     pub outputs: Vec<OutputStatus>,
+    /// Active profile (None: curves as written, no profiles defined).
+    #[serde(default)]
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub profiles: Vec<String>,
+    /// Seconds of boost left.
+    #[serde(default)]
+    pub boost_left_s: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,6 +157,11 @@ mod tests {
     #[test]
     fn wire_format_is_stable() {
         assert_eq!(serde_json::to_string(&Request::Reload).unwrap(), r#"{"cmd":"reload"}"#);
+        assert_eq!(
+            serde_json::to_string(&Request::Profile { name: "silent".into() }).unwrap(),
+            r#"{"cmd":"profile","name":"silent"}"#
+        );
+        assert_eq!(serde_json::to_string(&Request::Boost { seconds: 600 }).unwrap(), r#"{"cmd":"boost","seconds":600}"#);
         let r: Response = serde_json::from_str(r#"{"type":"ok","message":"hi"}"#).unwrap();
         assert!(matches!(r, Response::Ok { .. }));
         let s = serde_json::to_string(&Response::Status(Status::default())).unwrap();

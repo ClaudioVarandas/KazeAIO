@@ -14,8 +14,13 @@ use lianctl_core::ipc::{Request, Response, Status};
 use tracing::{debug, info, warn};
 
 /// Work for the control loop; the reply carries Ok(message) or Err(message).
+pub type Reply = Sender<Result<String, String>>;
+
+/// Requests the control loop must handle (they touch its state).
 pub enum Command {
-    Reload(Sender<Result<String, String>>),
+    Reload(Reply),
+    Profile(String, Reply),
+    Boost(u64, Reply),
 }
 
 /// Removes the socket file when dropped (normal daemon exit).
@@ -73,21 +78,25 @@ fn handle(
     let resp = match serde_json::from_str::<Request>(&line) {
         Err(e) => Response::Error { message: format!("bad request: {e}") },
         Ok(Request::Status) => Response::Status(status.lock().unwrap().clone()),
-        Ok(Request::Reload) => {
-            let (tx, rx) = mpsc::channel();
-            if commands.send(Command::Reload(tx)).is_err() {
-                Response::Error { message: "control loop is not running".into() }
-            } else {
-                match rx.recv_timeout(Duration::from_secs(8)) {
-                    Ok(Ok(message)) => Response::Ok { message },
-                    Ok(Err(message)) => Response::Error { message },
-                    Err(_) => Response::Error { message: "reload timed out".into() },
-                }
-            }
-        }
+        Ok(Request::Reload) => ask(commands, Command::Reload),
+        Ok(Request::Profile { name }) => ask(commands, |tx| Command::Profile(name, tx)),
+        Ok(Request::Boost { seconds }) => ask(commands, |tx| Command::Boost(seconds, tx)),
     };
     let mut out = serde_json::to_string(&resp)?;
     out.push('\n');
     (&stream).write_all(out.as_bytes())?;
     Ok(())
+}
+
+/// Hand a request to the control loop and wait for its answer.
+fn ask(commands: &Sender<Command>, make: impl FnOnce(Reply) -> Command) -> Response {
+    let (tx, rx) = mpsc::channel();
+    if commands.send(make(tx)).is_err() {
+        return Response::Error { message: "control loop is not running".into() };
+    }
+    match rx.recv_timeout(Duration::from_secs(8)) {
+        Ok(Ok(message)) => Response::Ok { message },
+        Ok(Err(message)) => Response::Error { message },
+        Err(_) => Response::Error { message: "daemon did not answer in time".into() },
+    }
 }

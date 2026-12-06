@@ -14,7 +14,11 @@ install -m755 "$BIN/lianctld" "$BIN/lianctl" /usr/local/bin/
 echo "→ system user/group lianctl"
 install -Dm644 "$HERE/packaging/system/lianctl.sysusers" /usr/lib/sysusers.d/lianctl.conf
 systemd-sysusers /usr/lib/sysusers.d/lianctl.conf
-usermod -aG lianctl "$USER_NAME"
+NEW_MEMBER=0
+if ! id -nG "$USER_NAME" | tr ' ' '\n' | grep -qx lianctl; then
+    usermod -aG lianctl "$USER_NAME"
+    NEW_MEMBER=1
+fi
 
 echo "→ udev rules"
 install -m644 "$HERE/packaging/udev/60-lianctl.rules" /etc/udev/rules.d/60-lianctl.rules
@@ -43,10 +47,16 @@ systemctl --user --machine="$USER_NAME@" disable --now lianctld.service 2>/dev/n
 echo "→ system service"
 install -m644 "$HERE/packaging/system/lianctld.service" /etc/systemd/system/lianctld.service
 systemctl daemon-reload
-systemctl enable --now lianctld.service
+systemctl enable lianctld.service
+# restart, not `enable --now`: an already-running daemon must pick up the new binary.
+systemctl restart lianctld.service
 
 echo
-echo "Done. Log in again (or run 'newgrp lianctl') so '$USER_NAME' gets the lianctl group, then:"
+if [ "$NEW_MEMBER" = 1 ]; then
+    echo "Done. Log in again (or run 'newgrp lianctl') so '$USER_NAME' gets the lianctl group, then:"
+else
+    echo "Done (daemon restarted on the new binary; it needs ~15 s to re-init the AIO)."
+fi
 echo "  lianctl status"
 echo "  journalctl -u lianctld -f"
 echo "Edit /etc/lianctl/config.toml with sudo, then: lianctl reload"

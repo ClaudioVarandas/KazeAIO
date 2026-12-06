@@ -289,7 +289,12 @@ fn preview(image: &std::path::Path, out: &std::path::Path, size: u32, hud: &[Str
     if !lines.is_empty() {
         core::render::draw_hud(&mut img, &core::render::load_font()?, &lines);
     }
-    std::fs::write(out, core::render::encode(&img)?)?;
+    let (q, limit) = if size >= 480 {
+        (85, core::render::AIO_LCD_MAX_BYTES)
+    } else {
+        (90, core::render::FAN_LCD_MAX_BYTES)
+    };
+    std::fs::write(out, core::render::encode_for_screen(&img, q, limit)?)?;
     println!("wrote {} ({size}x{size})", out.display());
     Ok(())
 }

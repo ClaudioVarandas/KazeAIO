@@ -252,7 +252,11 @@ impl Screens {
             if let Some(font) = &self.font {
                 render::draw_hud(&mut frame, font, &hud);
             }
-            let jpeg = match render::encode(&frame) {
+            let (quality, limit) = match job.dest {
+                Dest::Aio => (85, render::AIO_LCD_MAX_BYTES),
+                Dest::Fan { .. } => (90, render::FAN_LCD_MAX_BYTES),
+            };
+            let jpeg = match render::encode_for_screen(&frame, quality, limit) {
                 Ok(j) => j,
                 Err(e) => {
                     warn!("screens: {e:#}");

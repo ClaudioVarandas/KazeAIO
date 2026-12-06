@@ -1,11 +1,10 @@
 //! Still images for the fan LCDs.
 
-use std::io::Cursor;
 use std::process::Command;
 
 use ab_glyph::{FontVec, PxScale};
 use anyhow::{anyhow, Context, Result};
-use image::{codecs::jpeg::JpegEncoder, Rgb, RgbImage};
+use image::{Rgb, RgbImage};
 use imageproc::drawing::{draw_filled_circle_mut, draw_text_mut, text_size};
 
 /// A bold sans font: ask fontconfig, then try common paths.
@@ -68,13 +67,36 @@ pub fn identify_card(size: (u32, u32), font: &FontVec, port: u8, fan: u8) -> Res
     encode(&img)
 }
 
-pub fn encode(img: &RgbImage) -> Result<Vec<u8>> {
-    let mut out = Cursor::new(Vec::new());
-    JpegEncoder::new_with_quality(&mut out, 90)
-        .encode_image(img)
-        .context("JPEG encode")?;
-    Ok(out.into_inner())
+/// JPEG for a device screen: baseline, 4:2:0 chroma subsampling (what the
+/// LCD firmware decodes — 4:4:4 shows up as garbage), and no larger than
+/// `max_bytes` (fan LCDs: 65 535), lowering quality until it fits.
+pub fn encode_for_screen(img: &RgbImage, quality: u8, max_bytes: usize) -> Result<Vec<u8>> {
+    let tj = turbojpeg::Image {
+        pixels: img.as_raw().as_slice(),
+        width: img.width() as usize,
+        pitch: img.width() as usize * 3,
+        height: img.height() as usize,
+        format: turbojpeg::PixelFormat::RGB,
+    };
+    let mut q = quality.clamp(1, 100) as i32;
+    loop {
+        let buf = turbojpeg::compress(tj, q, turbojpeg::Subsamp::Sub2x2).context("JPEG encode")?;
+        if buf.len() <= max_bytes {
+            return Ok(buf.to_vec());
+        }
+        anyhow::ensure!(q > 30, "frame still {} bytes at quality {q} (limit {max_bytes})", buf.len());
+        q -= 5;
+    }
 }
+
+/// Fan LCD defaults (also fine for previews).
+pub fn encode(img: &RgbImage) -> Result<Vec<u8>> {
+    encode_for_screen(img, 90, FAN_LCD_MAX_BYTES)
+}
+
+/// Firmware limits per frame (from the upstream screen table).
+pub const FAN_LCD_MAX_BYTES: usize = 65_535;
+pub const AIO_LCD_MAX_BYTES: usize = 153_600;
 
 // ── Photos for the screens ────────────────────────────────────────────
 
@@ -173,5 +195,28 @@ pub fn draw_hud(img: &mut RgbImage, font: &FontVec, lines: &[(String, String)]) 
         // thin coloured edge
         draw_text_mut(img, color, x + 1, y + 1, scale, font, &text);
         draw_text_mut(img, Rgb([255, 255, 255]), x, y, scale, font, &text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Worst case for JPEG size: per-pixel noise.
+    fn noise(side: u32) -> RgbImage {
+        let mut s: u32 = 12345;
+        RgbImage::from_fn(side, side, |_, _| {
+            s = s.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            Rgb([(s >> 16) as u8, (s >> 8) as u8, s as u8])
+        })
+    }
+
+    #[test]
+    fn screen_jpeg_fits_limit_and_is_420() {
+        let jpeg = encode_for_screen(&noise(400), 90, FAN_LCD_MAX_BYTES).unwrap();
+        assert!(jpeg.len() <= FAN_LCD_MAX_BYTES, "{} bytes", jpeg.len());
+        let header = turbojpeg::read_header(&jpeg).unwrap();
+        assert_eq!(header.subsamp, turbojpeg::Subsamp::Sub2x2);
+        assert_eq!((header.width, header.height), (400, 400));
     }
 }

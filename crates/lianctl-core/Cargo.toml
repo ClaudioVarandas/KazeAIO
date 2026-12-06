@@ -18,4 +18,5 @@ libc.workspace = true
 image.workspace = true
 ab_glyph.workspace = true
 imageproc.workspace = true
+turbojpeg.workspace = true
 tracing.workspace = true

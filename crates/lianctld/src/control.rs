@@ -55,10 +55,6 @@ fn needs(cfg: &Config) -> (bool, bool) {
 }
 
 impl Hardware {
-    pub fn none() -> Self {
-        Hardware { aio: None, tl: None }
-    }
-
     pub fn open(cfg: &Config, stop: &AtomicBool) -> Result<Self> {
         let (needs_tl, needs_aio) = needs(cfg);
         Self::open_needed(needs_tl, needs_aio, stop)
@@ -294,22 +290,41 @@ impl Controller {
         self.verbose_until = Some(Instant::now() + VERIFY_WINDOW);
         if let Err(e) = self.start() {
             warn!("re-claim after resume failed: {e:#} — reopening devices");
-            self.reopen(stop);
+            self.reopen(stop, true, true);
         }
     }
 
-    /// Drop and reopen every device; retries until it works or we're stopped.
-    fn reopen(&mut self, stop: &AtomicBool) {
+    /// Drop and reopen the failing devices only (a TL reopen must not cost
+    /// the AIO its ~14 s re-init). Retries until it works or we're stopped.
+    fn reopen(&mut self, stop: &AtomicBool, tl: bool, aio: bool) {
         self.reopens += 1;
-        warn!("reopening devices (attempt series #{})", self.reopens);
-        self.hw = Hardware::none(); // drop handles + upstream reader threads
+        let tl = tl && self.needs.0;
+        let aio = aio && self.needs.1;
+        let which = match (tl, aio) {
+            (true, true) => "TL controller + AIO",
+            (true, false) => "TL controller",
+            _ => "AIO",
+        };
+        warn!("reopening {which} (#{})", self.reopens);
+        // Drop handles (and upstream reader threads) of the failing devices.
+        if tl {
+            self.hw.tl = None;
+        }
+        if aio {
+            self.hw.aio = None;
+        }
+        self.publish();
         let mut delay = Duration::from_secs(1);
         while !stop.load(Ordering::Relaxed) {
             std::thread::sleep(delay);
-            let (tl, aio) = self.needs;
             match Hardware::open_needed(tl, aio, stop) {
-                Ok(hw) => {
-                    self.hw = hw;
+                Ok(fresh) => {
+                    if tl {
+                        self.hw.tl = fresh.tl;
+                    }
+                    if aio {
+                        self.hw.aio = fresh.aio;
+                    }
                     match self.start() {
                         Ok(()) => {
                             info!("devices reopened and re-claimed");
@@ -321,7 +336,12 @@ impl Controller {
                         }
                         Err(e) => warn!("re-claim after reopen failed: {e:#}"),
                     }
-                    self.hw = Hardware::none();
+                    if tl {
+                        self.hw.tl = None;
+                    }
+                    if aio {
+                        self.hw.aio = None;
+                    }
                 }
                 Err(e) => warn!("reopen failed: {e:#}"),
             }
@@ -378,10 +398,15 @@ impl Controller {
             self.tick(dt);
             first = false;
 
-            if !self.dry_run
-                && self.outputs.iter().any(|o| o.write_failures >= REOPEN_AFTER_FAILURES)
-            {
-                self.reopen(stop);
+            let failing = |aio: bool| {
+                self.outputs.iter().any(|o| {
+                    o.write_failures >= REOPEN_AFTER_FAILURES
+                        && matches!(o.target, Target::AioFan | Target::AioPump) == aio
+                })
+            };
+            let (tl_bad, aio_bad) = (failing(false), failing(true));
+            if !self.dry_run && (tl_bad || aio_bad) {
+                self.reopen(stop, tl_bad, aio_bad);
                 last = Instant::now();
                 last_boot = boottime();
             }

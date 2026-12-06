@@ -1331,6 +1331,7 @@ dependencies = [
  "image",
  "imageproc",
  "lianctl-core",
+ "libc",
  "serde_json",
  "tracing-subscriber",
 ]

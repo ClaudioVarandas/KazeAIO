@@ -35,6 +35,9 @@ enum Cmd {
 }
 
 fn main() -> Result<()> {
+    // Die quietly on a closed pipe (`lianctl status | head`) instead of panicking.
+    // SAFETY: restoring the default disposition before any threads exist.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

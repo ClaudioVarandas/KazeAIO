@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 lianctl-core.workspace = true
 anyhow.workspace = true
+libc.workspace = true
 clap.workspace = true
 serde_json.workspace = true
 tracing-subscriber.workspace = true

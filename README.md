@@ -13,7 +13,7 @@ fan curves, LCD rendering and UI, is ours.
 | `crates/lianctl-core` | Adapter: the only code that touches upstream crates |
 | `crates/lianctl` | CLI (`status`, `reload`, `list`, `probe`, `identify`) |
 | `crates/lianctld` | Curve daemon: sensors → curves → fans/pump |
-| `packaging/udev` | Rules for non-root access |
+| `packaging/udev` | Device access for group `lianctl` |
 | `packaging/systemd` | User service for `lianctld` (starts at login) |
 | `packaging/system`, `packaging/install-system.sh` | Boot-time system service |
 
@@ -28,9 +28,12 @@ fan curves, LCD rendering and UI, is ours.
 ## Setup
 
 ```sh
+sudo groupadd -r lianctl && sudo usermod -aG lianctl "$USER"   # log in again afterwards
 sudo install -m644 packaging/udev/60-lianctl.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger
 ```
+
+(`install-system.sh` does all of this for you.)
 
 Build dependencies on Arch: `libusb`, `libjpeg-turbo`, `systemd-libs`, `pkgconf`.
 
@@ -84,7 +87,7 @@ sudo ./packaging/install-system.sh     # undo: sudo ./packaging/uninstall-system
 The install script:
 - installs `/usr/local/bin/lianctld` and `/usr/local/bin/lianctl`;
 - creates the unprivileged system user and group `lianctl`, and adds you to the group;
-- installs udev rules that give the devices to group `lianctl`, while keeping `uaccess` for CLI use;
+- installs udev rules that give the devices to group `lianctl` (the daemon and you);
 - copies your `~/.config/lianctl/config.toml` to `/etc/lianctl/config.toml`;
 - disables the per-user service;
 - enables a sandboxed `lianctld.service`, socket `/run/lianctl/lianctl.sock`, mode 0660, group `lianctl`.

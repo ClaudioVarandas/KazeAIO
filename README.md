@@ -11,7 +11,7 @@ fan curves, LCD rendering and UI, is ours.
 | Path | Purpose |
 |---|---|
 | `crates/lianctl-core` | Adapter: the only code that touches upstream crates |
-| `crates/lianctl` | CLI (`list`, `probe`, `identify`) |
+| `crates/lianctl` | CLI (`status`, `reload`, `list`, `probe`, `identify`) |
 | `crates/lianctld` | Curve daemon: sensors → curves → fans/pump |
 | `packaging/udev` | Rules for non-root access |
 | `packaging/systemd` | User service for `lianctld` |
@@ -70,6 +70,21 @@ install -Dm644 packaging/systemd/lianctld.service ~/.config/systemd/user/lianctl
 systemctl --user enable --now lianctld
 journalctl --user -u lianctld -f
 ```
+
+### Talking to the daemon
+
+```sh
+lianctl status          # temperatures, percent, RPM, and which curve is in control
+lianctl status --json
+lianctl reload          # re-read config.toml; invalid configs are rejected, speeds don't jump
+```
+
+The daemon listens on `$XDG_RUNTIME_DIR/lianctl.sock` (mode 0600) and speaks one JSON line per
+request (`{"cmd":"status"}`, `{"cmd":"reload"}`). While it runs, `probe` and `identify` refuse to
+start because the daemon owns the devices. A second `lianctld` also refuses to start.
+
+It logs at startup, on reload, when an output moves 5 points or more, on sensor or write
+failures, and every 10 minutes otherwise. Use `RUST_LOG=debug` to log every tick.
 
 ## Updating upstream
 

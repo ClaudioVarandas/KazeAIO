@@ -1343,7 +1343,9 @@ dependencies = [
  "lianli-devices",
  "lianli-shared",
  "lianli-transport",
+ "libc",
  "serde",
+ "serde_json",
  "toml",
  "tracing",
 ]
@@ -1357,6 +1359,7 @@ dependencies = [
  "lianctl-core",
  "libc",
  "nvml-wrapper",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
 ]

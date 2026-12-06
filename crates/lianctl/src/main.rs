@@ -22,6 +22,10 @@ enum Cmd {
     List,
     /// Open every device, read identity and telemetry. Changes no settings.
     Probe,
+    /// Live temperatures, speeds and RPM from the running daemon.
+    Status,
+    /// Make the daemon re-read its config file (no restart, no speed jumps).
+    Reload,
     /// Show "port-fan" numbers on every fan LCD to map them physically.
     Identify {
         /// Also save the rendered cards as JPEGs in this directory.
@@ -40,7 +44,15 @@ fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    if matches!(cli.cmd, Cmd::Probe | Cmd::Identify { .. }) && core::ipc::daemon_running() {
+        anyhow::bail!(
+            "lianctld is running and owns the devices. Use `lianctl status`, or stop it first: \
+             systemctl --user stop lianctld"
+        );
+    }
     match cli.cmd {
+        Cmd::Status => status(cli.json),
+        Cmd::Reload => reload(),
         Cmd::List => list(cli.json),
         Cmd::Probe => probe(cli.json),
         Cmd::Identify { save } => identify(save),
@@ -172,4 +184,75 @@ fn identify(save: Option<std::path::PathBuf>) -> Result<()> {
         println!("✓ porta {port}, fan {fan}  →  ecrã [{path}] mostra \"{port}-{fan}\"");
     }
     Ok(())
+}
+
+fn status(json: bool) -> Result<()> {
+    use core::ipc::{Request, Response};
+    let st = match core::ipc::request(&Request::Status)? {
+        Response::Status(s) => s,
+        Response::Error { message } => anyhow::bail!("{message}"),
+        Response::Ok { message } => anyhow::bail!("unexpected reply: {message}"),
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&st)?);
+        return Ok(());
+    }
+    let up = st.uptime_s;
+    println!(
+        "lianctld {} · up {}h{:02}m · {}{}",
+        st.version,
+        up / 3600,
+        up % 3600 / 60,
+        st.config,
+        if st.dry_run { " · DRY RUN" } else { "" }
+    );
+    println!("\nSENSORS");
+    for s in &st.sensors {
+        let v = match s.celsius {
+            Some(c) => format!("{c:5.1} °C"),
+            None => "   lost ".into(),
+        };
+        let raw = s.raw.map(|r| format!("raw {r:.1}")).unwrap_or_default();
+        println!("  {:<10} {v}  {:<9} {}", s.name, raw, s.source);
+    }
+    println!("\nOUTPUTS");
+    println!("  {:<10} {:<9} {:>5}  {:<18} {}", "NAME", "TARGET", "%", "RPM", "CURVES (* = in control)");
+    for o in &st.outputs {
+        let target = match o.target {
+            core::config::Target::TlPort { port } => format!("tl:{port}"),
+            core::config::Target::AioFan => "aio-fan".into(),
+            core::config::Target::AioPump => "aio-pump".into(),
+        };
+        let pct = o.percent.map(|p| format!("{p:.0}%")).unwrap_or_else(|| "-".into());
+        let rpm = o.rpm.iter().map(u16::to_string).collect::<Vec<_>>().join(" ");
+        let top = o.curves.iter().map(|c| c.percent).fold(f32::MIN, f32::max);
+        let curves = o
+            .curves
+            .iter()
+            .map(|c| {
+                let mark = if o.curves.len() > 1 && c.percent == top { "*" } else { "" };
+                format!("{}{mark} {:.0}% ({})", c.name, c.percent, c.sensor)
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let fail = if o.write_failures > 0 {
+            format!("  ⚠ {} write failures", o.write_failures)
+        } else {
+            String::new()
+        };
+        println!("  {:<10} {:<9} {:>5}  {:<18} {curves}{fail}", o.name, target, pct, rpm);
+    }
+    Ok(())
+}
+
+fn reload() -> Result<()> {
+    use core::ipc::{Request, Response};
+    match core::ipc::request(&Request::Reload)? {
+        Response::Ok { message } => {
+            println!("✓ {message}");
+            Ok(())
+        }
+        Response::Error { message } => anyhow::bail!("reload failed: {message}"),
+        Response::Status(_) => anyhow::bail!("unexpected reply"),
+    }
 }

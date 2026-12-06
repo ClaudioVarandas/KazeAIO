@@ -1,0 +1,112 @@
+//! Daemon ⇄ CLI protocol: one JSON request line, one JSON response line,
+//! over a Unix socket in `$XDG_RUNTIME_DIR` (mode 0600).
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::config::Target;
+
+pub fn socket_path() -> PathBuf {
+    match std::env::var_os("XDG_RUNTIME_DIR") {
+        Some(dir) => PathBuf::from(dir).join("lianctl.sock"),
+        // SAFETY: getuid has no preconditions.
+        None => PathBuf::from(format!("/tmp/lianctl-{}.sock", unsafe { libc::getuid() })),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Request {
+    Status,
+    /// Re-read the config file and apply it without restarting.
+    Reload,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Response {
+    Status(Status),
+    Ok { message: String },
+    Error { message: String },
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Status {
+    pub version: String,
+    pub uptime_s: u64,
+    pub config: String,
+    pub dry_run: bool,
+    pub sensors: Vec<SensorStatus>,
+    pub outputs: Vec<OutputStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SensorStatus {
+    pub name: String,
+    pub source: String,
+    /// Smoothed value the curves use.
+    pub celsius: Option<f32>,
+    /// Last raw reading.
+    pub raw: Option<f32>,
+    pub lost: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutputStatus {
+    pub name: String,
+    pub target: Target,
+    /// Percent being sent (after hysteresis/ramps).
+    pub percent: Option<f32>,
+    /// What each curve asks for right now; the output follows the max.
+    pub curves: Vec<CurveDemand>,
+    pub rpm: Vec<u16>,
+    pub write_failures: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CurveDemand {
+    pub name: String,
+    pub sensor: String,
+    pub percent: f32,
+}
+
+/// Send one request to the running daemon.
+pub fn request(req: &Request) -> Result<Response> {
+    let path = socket_path();
+    let mut stream = UnixStream::connect(&path)
+        .with_context(|| format!("lianctld not reachable at {} — is it running?", path.display()))?;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    let mut line = serde_json::to_string(req)?;
+    line.push('\n');
+    stream.write_all(line.as_bytes())?;
+    let mut resp = String::new();
+    BufReader::new(stream).read_line(&mut resp).context("reading daemon reply")?;
+    serde_json::from_str(&resp).context("parsing daemon reply")
+}
+
+/// True if a daemon answers on the socket.
+pub fn daemon_running() -> bool {
+    UnixStream::connect(socket_path()).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_format_is_stable() {
+        assert_eq!(serde_json::to_string(&Request::Reload).unwrap(), r#"{"cmd":"reload"}"#);
+        let r: Response = serde_json::from_str(r#"{"type":"ok","message":"hi"}"#).unwrap();
+        assert!(matches!(r, Response::Ok { .. }));
+        let s = serde_json::to_string(&Response::Status(Status::default())).unwrap();
+        assert!(s.starts_with(r#"{"type":"status","#));
+        let back: Response = serde_json::from_str(&s).unwrap();
+        assert!(matches!(back, Response::Status(_)));
+    }
+}

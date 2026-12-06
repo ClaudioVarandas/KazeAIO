@@ -7,6 +7,7 @@
 
 pub mod config;
 pub mod curve;
+pub mod ipc;
 
 use std::time::{Duration, Instant};
 

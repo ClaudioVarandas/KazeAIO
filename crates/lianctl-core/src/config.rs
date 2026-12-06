@@ -40,7 +40,7 @@ pub struct SensorCfg {
     pub smoothing_s: f32,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", tag = "source")]
 pub enum SensorSource {
     /// Linux hwmon, resolved by chip name + label (hwmonN numbering is unstable).

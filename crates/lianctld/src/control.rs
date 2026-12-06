@@ -49,9 +49,12 @@ pub struct Hardware {
 }
 
 fn needs(cfg: &Config) -> (bool, bool) {
-    let tl = cfg.outputs.iter().any(|o| matches!(o.target, Target::TlPort { .. }));
+    use lianctl_core::config::RgbTarget;
+    let tl = cfg.outputs.iter().any(|o| matches!(o.target, Target::TlPort { .. }))
+        || cfg.rgb.iter().any(|r| matches!(r.target, RgbTarget::TlPort { .. } | RgbTarget::AllTl));
     let aio = cfg.outputs.iter().any(|o| matches!(o.target, Target::AioFan | Target::AioPump))
-        || cfg.sensors.values().any(|s| s.source == SensorSource::AioCoolant);
+        || cfg.sensors.values().any(|s| s.source == SensorSource::AioCoolant)
+        || cfg.rgb.iter().any(|r| matches!(r.target, RgbTarget::AioPump | RgbTarget::AioFans));
     (tl, aio)
 }
 
@@ -190,6 +193,8 @@ pub struct Controller {
     aio_screen: Option<Receiver<AioMsg>>,
     /// Config updates for the screens thread.
     screen_cmds: Option<std::sync::mpsc::Sender<ScreenCmd>>,
+    /// Lighting effects, re-applied whenever devices are (re)claimed.
+    rgb: Vec<lianctl_core::config::RgbCfg>,
 }
 
 impl Controller {
@@ -220,6 +225,7 @@ impl Controller {
             phase: "running".into(),
             aio_screen: None,
             screen_cmds: None,
+            rgb: cfg.rgb.clone(),
         };
         c.apply_config(cfg)?;
         Ok(c)
@@ -291,7 +297,61 @@ impl Controller {
         if let Some(aio) = &self.hw.aio {
             aio.set_software_cooling(true)?;
         }
+        self.apply_rgb();
         Ok(())
+    }
+
+    /// Send every configured lighting effect. Failures are logged only:
+    /// lighting must never get in the way of cooling.
+    fn apply_rgb(&self) {
+        use lianctl_core::config::{RgbScopeCfg, RgbTarget};
+        if self.dry_run || self.rgb.is_empty() {
+            return;
+        }
+        // Whole-zone effects first, so top/bottom/inner/outer ones refine them.
+        let mut entries: Vec<&lianctl_core::config::RgbCfg> = self.rgb.iter().collect();
+        entries.sort_by_key(|r| r.scope != RgbScopeCfg::All);
+        let (mut ok, mut failed) = (0, 0);
+        for r in entries {
+            let jobs: Vec<(Option<&lianctl_core::Device>, Option<u8>)> = match r.target {
+                RgbTarget::TlPort { port } => vec![(self.hw.tl.as_ref(), Some(port))],
+                RgbTarget::AllTl => {
+                    let Some(tl) = self.hw.tl.as_ref() else {
+                        warn!("rgb: TL controller not open");
+                        failed += 1;
+                        continue;
+                    };
+                    tl.rgb_tl_ports()
+                        .into_iter()
+                        .filter(|&p| {
+                            !self.rgb.iter().any(|o| {
+                                o.target == RgbTarget::TlPort { port: p } && o.scope == r.scope
+                            })
+                        })
+                        .map(|p| (Some(tl), Some(p)))
+                        .collect()
+                }
+                RgbTarget::AioPump | RgbTarget::AioFans => vec![(self.hw.aio.as_ref(), None)],
+            };
+            for (dev, port) in jobs {
+                let res = match dev {
+                    None => Err(anyhow::anyhow!("device not open")),
+                    Some(d) => d.set_rgb(r, port),
+                };
+                match res {
+                    Ok(()) => ok += 1,
+                    Err(e) => {
+                        failed += 1;
+                        warn!("rgb {:?}{}: {e:#}", r.target, port.map_or(String::new(), |p| format!(" port {p}")));
+                    }
+                }
+            }
+        }
+        if failed == 0 {
+            info!("rgb: {ok} effect(s) applied");
+        } else {
+            warn!("rgb: {ok} effect(s) applied, {failed} failed");
+        }
     }
 
     fn on_resume(&mut self, slept: Duration, stop: &AtomicBool) {
@@ -416,6 +476,11 @@ impl Controller {
         }
         if let Some(tx) = &self.screen_cmds {
             let _ = tx.send(ScreenCmd::Config(cfg.screens.clone()));
+        }
+        // Re-sending unchanged effects would restart their animations.
+        if cfg.rgb != self.rgb {
+            self.rgb = cfg.rgb.clone();
+            self.apply_rgb();
         }
         self.last_log = None; // log the new state on the next tick
         let msg = format!(

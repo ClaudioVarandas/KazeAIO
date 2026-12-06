@@ -133,6 +133,40 @@ Preview a result without touching any device:
 The daemon re-sends every screen every 30 s, so a screen that resets (resume, USB) gets its
 image back.
 
+### Lighting
+
+Hardware effects for the TL fans and the AIO, set once in the config. The daemon re-sends
+them after boot, resume and USB resets.
+
+```toml
+[[rgb]]                                 # top ring of every TL fan
+target = { kind = "all_tl" }
+scope = "top"
+mode = "static"
+colors = ["#ff0028"]
+
+[[rgb]]                                 # bottom ring
+target = { kind = "all_tl" }
+scope = "bottom"
+mode = "static"
+colors = ["#8a00ff"]
+
+[[rgb]]
+target = { kind = "aio_pump" }          # pump-head ring; scope inner/outer also works
+mode = "breathing"
+colors = ["#ff0028", "#8a00ff"]
+speed = 1
+```
+
+- Targets: `tl_port` (with `port = 1..3`), `all_tl` (every port without its own entry for
+  that scope), `aio_pump`, and `aio_fans` (fans plugged into the AIO).
+- `speed` and `brightness` go from 0 to 4. Each effect takes up to 4 colours.
+- AIO modes: `off`, `static`, `rainbow`, `rainbow_morph`, `breathing`, `runway`, `meteor`.
+- TL fans support those plus 22 more, such as `color_cycle`, `wave`, `meteor_shower` and
+  `electric_current`. The full list is in the default config (`lianctld --print-default-config`).
+
+Lighting errors are only logged; they never affect fan control.
+
 ### Talking to the daemon
 
 ```sh

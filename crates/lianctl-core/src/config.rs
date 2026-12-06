@@ -24,6 +24,78 @@ pub struct Config {
     /// Images on the LCDs. Optional.
     #[serde(default, rename = "screen")]
     pub screens: Vec<ScreenCfg>,
+    /// Hardware lighting effects. Optional; unset zones are left as they are.
+    #[serde(default, rename = "rgb")]
+    pub rgb: Vec<RgbCfg>,
+}
+
+/// One hardware lighting effect on one zone (or one ring of it).
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RgbCfg {
+    pub target: RgbTarget,
+    /// Effect name. AIO (pump, aio fans): off, static, rainbow, rainbow_morph,
+    /// breathing, runway, meteor. TL fans also: color_cycle, staggered, tide,
+    /// mixing, voice, door, render, ripple, reflect, tail_chasing, paint,
+    /// ping_pong, stack, cover_cycle, wave, racing, lottery, intertwine,
+    /// meteor_shower, collide, electric_current, kaleidoscope.
+    pub mode: String,
+    /// 1 to 4 colours, "#rrggbb".
+    #[serde(default)]
+    pub colors: Vec<String>,
+    /// Animation speed 0 (slow) ..= 4 (fast).
+    #[serde(default = "default_rgb_speed")]
+    pub speed: u8,
+    /// 0 (dim) ..= 4 (bright).
+    #[serde(default = "default_rgb_brightness")]
+    pub brightness: u8,
+    /// LEDs within the zone: all; top/bottom ring (TL fans); inner/outer ring (pump).
+    #[serde(default)]
+    pub scope: RgbScopeCfg,
+    /// clockwise, counter_clockwise, up, down, spread, gather (animated modes).
+    #[serde(default)]
+    pub direction: Option<String>,
+}
+
+fn default_rgb_speed() -> u8 {
+    2
+}
+fn default_rgb_brightness() -> u8 {
+    4
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum RgbTarget {
+    /// The fans on one TL controller port (1..=3).
+    TlPort { port: u8 },
+    /// Every TL port without its own entry for the same scope.
+    AllTl,
+    /// The ring on the AIO pump head.
+    AioPump,
+    /// Fans plugged into the AIO's own header (the radiator fans).
+    AioFans,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RgbScopeCfg {
+    #[default]
+    All,
+    Top,
+    Bottom,
+    Inner,
+    Outer,
+}
+
+/// "#rrggbb" or "rrggbb" → [r, g, b].
+pub fn parse_color(s: &str) -> Result<[u8; 3]> {
+    let h = s.strip_prefix('#').unwrap_or(s);
+    if h.len() != 6 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("colour '{s}' is not #rrggbb");
+    }
+    let b = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap();
+    Ok([b(0), b(2), b(4)])
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -238,13 +310,52 @@ impl Config {
                 }
             }
         }
+        let mut zones = std::collections::HashSet::new();
+        for r in &self.rgb {
+            let what = format!("rgb {:?} {:?}", r.target, r.scope);
+            if !zones.insert((r.target, r.scope)) {
+                bail!("{what} is configured twice");
+            }
+            if let RgbTarget::TlPort { port } = r.target {
+                if !(1..=3).contains(&port) {
+                    bail!("{what}: port must be 1..=3");
+                }
+            }
+            let scope_ok = match r.scope {
+                RgbScopeCfg::All => true,
+                RgbScopeCfg::Top | RgbScopeCfg::Bottom => {
+                    matches!(r.target, RgbTarget::TlPort { .. } | RgbTarget::AllTl)
+                }
+                RgbScopeCfg::Inner | RgbScopeCfg::Outer => r.target == RgbTarget::AioPump,
+            };
+            if !scope_ok {
+                bail!("{what}: top/bottom are for TL fans, inner/outer for aio_pump");
+            }
+            if crate::rgb::mode(&r.mode).is_none() {
+                bail!("{what}: unknown mode '{}'", r.mode);
+            }
+            if r.speed > 4 || r.brightness > 4 {
+                bail!("{what}: speed and brightness are 0..=4");
+            }
+            if r.colors.len() > 4 {
+                bail!("{what}: at most 4 colours");
+            }
+            for c in &r.colors {
+                parse_color(c).with_context(|| what.clone())?;
+            }
+            if let Some(d) = &r.direction {
+                if crate::rgb::direction(d).is_none() {
+                    bail!("{what}: unknown direction '{d}'");
+                }
+            }
+        }
         Ok(())
     }
 }
 
 /// Starting config for this machine: Galahad II Vision + UNI FAN TL
 /// (radiator on one port, bottom pair and rear on the others).
-pub const DEFAULT_CONFIG: &str = r#"# lianctl configuration
+pub const DEFAULT_CONFIG: &str = r##"# lianctl configuration
 interval_ms = 1000
 # Every output goes here when the daemon stops (Ctrl-C, systemctl stop).
 on_exit_percent = 70
@@ -333,11 +444,80 @@ ramp_down = 2
 # [[screen]]                           # override one fan (see `lianctl identify`)
 # target = { kind = "fan_lcd", port = 2, fan = 1 }
 # images = "/var/lib/lianctl/images/neon-sign.jpg"
-"#;
+
+# --- Lighting (optional) ----------------------------------------------------
+# Effects run in the controllers' firmware and are re-sent after boot,
+# resume and USB resets. Targets: tl_port {port}, all_tl, aio_pump, aio_fans.
+# scope: all (default), top/bottom (TL fan rings), inner/outer (pump ring).
+# speed and brightness: 0..=4. Up to 4 colours.
+#
+# [[rgb]]
+# target = { kind = "all_tl" }
+# scope = "top"
+# mode = "static"
+# colors = ["#ff0028"]
+#
+# [[rgb]]
+# target = { kind = "all_tl" }
+# scope = "bottom"
+# mode = "static"
+# colors = ["#8a00ff"]
+#
+# [[rgb]]
+# target = { kind = "aio_pump" }
+# mode = "breathing"
+# colors = ["#ff0028", "#8a00ff"]
+# speed = 1
+"##;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rgb_parse_and_validate() {
+        let mut text = DEFAULT_CONFIG.to_string();
+        text.push_str(
+            r##"
+[[rgb]]
+target = { kind = "all_tl" }
+scope = "top"
+mode = "static"
+colors = ["#ff0028"]
+
+[[rgb]]
+target = { kind = "tl_port", port = 2 }
+scope = "top"
+mode = "color_cycle"
+colors = ["ff0028", "#8A00FF"]
+direction = "counter_clockwise"
+
+[[rgb]]
+target = { kind = "aio_pump" }
+scope = "inner"
+mode = "breathing"
+"##,
+        );
+        let cfg: Config = toml::from_str(&text).unwrap();
+        cfg.validate().unwrap();
+        assert_eq!(cfg.rgb.len(), 3);
+        assert_eq!(cfg.rgb[2].brightness, 4);
+        assert_eq!(parse_color("#8A00FF").unwrap(), [0x8a, 0, 0xff]);
+
+        let bad = |f: &dyn Fn(&mut Config)| {
+            let mut c = cfg.clone();
+            f(&mut c);
+            c.validate().is_err()
+        };
+        assert!(bad(&|c| c.rgb[1].target = RgbTarget::AllTl)); // all_tl+top twice
+        assert!(bad(&|c| c.rgb[0].mode = "not_a_mode".into()));
+        assert!(bad(&|c| c.rgb[0].mode = "direct".into()));
+        assert!(bad(&|c| c.rgb[0].colors = vec!["#12345".into()]));
+        assert!(bad(&|c| c.rgb[0].speed = 5));
+        assert!(bad(&|c| c.rgb[2].scope = RgbScopeCfg::Top)); // top on pump
+        assert!(bad(&|c| c.rgb[1].target = RgbTarget::TlPort { port: 0 }));
+        assert!(bad(&|c| c.rgb[1].direction = Some("sideways".into())));
+    }
 
     #[test]
     fn default_config_is_valid() {

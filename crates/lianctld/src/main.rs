@@ -22,6 +22,10 @@ struct Args {
     /// Config file (default: $XDG_CONFIG_HOME/lianctl/config.toml).
     #[arg(long)]
     config: Option<PathBuf>,
+    /// Control socket (default: $XDG_RUNTIME_DIR/lianctl.sock; the system
+    /// service uses /run/lianctl/lianctl.sock).
+    #[arg(long)]
+    socket: Option<PathBuf>,
     /// Read sensors and compute speeds, but never write to the hardware.
     #[arg(long)]
     dry_run: bool,
@@ -79,7 +83,8 @@ fn run(args: Args) -> Result<()> {
         ..Default::default()
     }));
     let (cmd_tx, cmd_rx) = mpsc::channel();
-    let _socket = ipc::serve(&lianctl_core::ipc::socket_path(), Arc::clone(&status), cmd_tx)?;
+    let socket = args.socket.clone().unwrap_or_else(lianctl_core::ipc::socket_path);
+    let _socket = ipc::serve(&socket, Arc::clone(&status), cmd_tx)?;
 
     let hw = Hardware::open(&cfg, &stop)?;
     let config_path = path.display().to_string();

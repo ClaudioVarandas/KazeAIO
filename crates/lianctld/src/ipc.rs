@@ -40,7 +40,9 @@ pub fn serve(
     }
     let listener =
         UnixListener::bind(path).with_context(|| format!("binding {}", path.display()))?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    // 0660: owner + group. User mode sits in the 0700 XDG runtime dir; the
+    // system service's /run/lianctl is group `lianctl`, so members can query.
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660))?;
     info!("listening on {}", path.display());
 
     std::thread::Builder::new().name("ipc".into()).spawn(move || {

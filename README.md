@@ -14,7 +14,8 @@ fan curves, LCD rendering and UI, is ours.
 | `crates/lianctl` | CLI (`status`, `reload`, `list`, `probe`, `identify`) |
 | `crates/lianctld` | Curve daemon: sensors → curves → fans/pump |
 | `packaging/udev` | Rules for non-root access |
-| `packaging/systemd` | User service for `lianctld` |
+| `packaging/systemd` | User service for `lianctld` (starts at login) |
+| `packaging/system`, `packaging/install-system.sh` | Boot-time system service |
 
 ## Hardware this targets
 
@@ -71,6 +72,26 @@ systemctl --user enable --now lianctld
 journalctl --user -u lianctld -f
 ```
 
+### Run from boot (system service)
+
+The user service starts at login. To control cooling from boot instead:
+
+```sh
+cargo build --release
+sudo ./packaging/install-system.sh     # undo: sudo ./packaging/uninstall-system.sh
+```
+
+The install script:
+- installs `/usr/local/bin/lianctld` and `/usr/local/bin/lianctl`;
+- creates the unprivileged system user and group `lianctl`, and adds you to the group;
+- installs udev rules that give the devices to group `lianctl`, while keeping `uaccess` for CLI use;
+- copies your `~/.config/lianctl/config.toml` to `/etc/lianctl/config.toml`;
+- disables the per-user service;
+- enables a sandboxed `lianctld.service`, socket `/run/lianctl/lianctl.sock`, mode 0660, group `lianctl`.
+
+Log in again for the group to apply. Then edit `/etc/lianctl/config.toml` with sudo and run
+`lianctl reload`. Logs: `journalctl -u lianctld -f`.
+
 ### Talking to the daemon
 
 ```sh
@@ -79,7 +100,7 @@ lianctl status --json
 lianctl reload          # re-read config.toml; invalid configs are rejected, speeds don't jump
 ```
 
-The daemon listens on `$XDG_RUNTIME_DIR/lianctl.sock` (mode 0600) and speaks one JSON line per
+The daemon listens on `$XDG_RUNTIME_DIR/lianctl.sock` (user service) or `/run/lianctl/lianctl.sock` (system service). Clients try `$LIANCTL_SOCKET`, then the user socket, then the system socket. The protocol is one JSON line per
 request (`{"cmd":"status"}`, `{"cmd":"reload"}`). While it runs, `probe` and `identify` refuse to
 start because the daemon owns the devices. A second `lianctld` also refuses to start.
 

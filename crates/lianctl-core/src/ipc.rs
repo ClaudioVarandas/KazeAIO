@@ -11,12 +11,43 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::Target;
 
+/// Socket of the system-wide daemon (systemd `RuntimeDirectory=lianctl`).
+pub const SYSTEM_SOCKET: &str = "/run/lianctl/lianctl.sock";
+
+/// Per-user daemon socket (the default when `lianctld` runs as a user service).
 pub fn socket_path() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(dir) => PathBuf::from(dir).join("lianctl.sock"),
         // SAFETY: getuid has no preconditions.
         None => PathBuf::from(format!("/tmp/lianctl-{}.sock", unsafe { libc::getuid() })),
     }
+}
+
+/// Where a client looks, in order: `$LIANCTL_SOCKET`, the user socket, the system socket.
+pub fn client_candidates() -> Vec<PathBuf> {
+    if let Some(p) = std::env::var_os("LIANCTL_SOCKET") {
+        return vec![PathBuf::from(p)];
+    }
+    vec![socket_path(), PathBuf::from(SYSTEM_SOCKET)]
+}
+
+fn connect() -> Result<UnixStream> {
+    let mut errors = Vec::new();
+    for path in client_candidates() {
+        match UnixStream::connect(&path) {
+            Ok(s) => return Ok(s),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => anyhow::bail!(
+                "no permission for {} — add yourself to the `lianctl` group and log in again",
+                path.display()
+            ),
+            Err(e) => errors.push(format!("{}: {e}", path.display())),
+        }
+    }
+    if errors.is_empty() {
+        anyhow::bail!("lianctld is not running (no socket found)");
+    }
+    anyhow::bail!("lianctld not reachable: {}", errors.join("; "))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,9 +117,7 @@ pub struct CurveDemand {
 
 /// Send one request to the running daemon.
 pub fn request(req: &Request) -> Result<Response> {
-    let path = socket_path();
-    let mut stream = UnixStream::connect(&path)
-        .with_context(|| format!("lianctld not reachable at {} — is it running?", path.display()))?;
+    let mut stream = connect()?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     let mut line = serde_json::to_string(req)?;
@@ -101,7 +130,12 @@ pub fn request(req: &Request) -> Result<Response> {
 
 /// True if a daemon answers on the socket.
 pub fn daemon_running() -> bool {
-    UnixStream::connect(socket_path()).is_ok()
+    client_candidates().iter().any(|p| UnixStream::connect(p).is_ok() || p.exists() && is_live(p))
+}
+
+/// A socket we can't open (permissions) still means a daemon owns the devices.
+fn is_live(p: &std::path::Path) -> bool {
+    matches!(UnixStream::connect(p), Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
 }
 
 #[cfg(test)]

@@ -1,0 +1,3 @@
+# lianctl system daemon account; members of group lianctl may use `lianctl status/reload`.
+g lianctl -
+u lianctl -:lianctl "lianctl fan daemon" - -

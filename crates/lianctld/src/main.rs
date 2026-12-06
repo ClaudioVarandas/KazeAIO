@@ -29,6 +29,10 @@ struct Args {
     /// Read sensors and compute speeds, but never write to the hardware.
     #[arg(long)]
     dry_run: bool,
+    /// Like --dry-run, and never open any device (safe next to a running
+    /// daemon). AIO-based sensors then read as lost.
+    #[arg(long)]
+    offline: bool,
     /// Write the default config if none exists, then exit.
     #[arg(long)]
     init: bool,
@@ -69,7 +73,8 @@ fn run(args: Args) -> Result<()> {
     let cfg = Config::load(&path).with_context(|| {
         "no usable config (create one with `lianctld --init`)".to_string()
     })?;
-    info!("config {}{}", path.display(), if args.dry_run { " — DRY RUN" } else { "" });
+    let mode = if args.offline { " — OFFLINE" } else if args.dry_run { " — DRY RUN" } else { "" };
+    info!("config {}{mode}", path.display());
 
     let stop = install_signal_thread()?;
 
@@ -79,16 +84,22 @@ fn run(args: Args) -> Result<()> {
         version: env!("CARGO_PKG_VERSION").into(),
         phase: "starting".into(),
         config: path.display().to_string(),
-        dry_run: args.dry_run,
+        dry_run: args.dry_run || args.offline,
         ..Default::default()
     }));
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let socket = args.socket.clone().unwrap_or_else(lianctl_core::ipc::socket_path);
     let _socket = ipc::serve(&socket, Arc::clone(&status), cmd_tx)?;
 
-    let hw = Hardware::open(&cfg, &stop)?;
+    let dry_run = args.dry_run || args.offline;
+    let hw = if args.offline {
+        info!("offline: not opening any device");
+        Hardware::offline()
+    } else {
+        Hardware::open(&cfg, &stop)?
+    };
     let config_path = path.display().to_string();
-    let mut ctl = Controller::new(&cfg, hw, args.dry_run, config_path, status)?;
+    let mut ctl = Controller::new(&cfg, hw, dry_run, config_path, status)?;
     ctl.start()?;
     let result = ctl.run(&stop, &cmd_rx);
     ctl.shutdown();

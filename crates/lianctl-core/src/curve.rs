@@ -105,6 +105,8 @@ impl Governor {
             self.current = Some(up);
             return up;
         };
+        // After a failsafe (100%, above `max`), resume from inside the range.
+        let cur = cur.clamp(self.min, self.max);
         let target = if up >= cur {
             up
         } else {
@@ -127,6 +129,12 @@ impl Governor {
         let v = value.clamp(self.min, self.max);
         self.current = Some(v);
         v
+    }
+
+    /// Sensor lost: full speed now, ignoring ramps and `max`.
+    pub fn failsafe(&mut self) -> f32 {
+        self.current = Some(100.0);
+        100.0
     }
 }
 
@@ -203,5 +211,16 @@ mod tests {
         assert_eq!(g.step(|o| c.eval(0.0 + o), 1.0), 30.0);
         assert_eq!(g.step(|o| c.eval(99.0 + o), 1.0), 90.0);
         assert_eq!(g.force(100.0), 90.0);
+    }
+
+    #[test]
+    fn failsafe_ignores_ramp_and_max() {
+        let mut g = Governor::new(0.0, 1.0, 1.0, 20.0, 60.0);
+        g.force(30.0);
+        assert_eq!(g.failsafe(), 100.0);
+        assert_eq!(g.current(), Some(100.0));
+        // Recovery resumes from max (60), then ramps down at 1 %/s.
+        let c = Curve::new(vec![(0.0, 30.0)]).unwrap();
+        assert_eq!(g.step(|o| c.eval(0.0 + o), 1.0), 59.0);
     }
 }

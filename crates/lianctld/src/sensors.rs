@@ -26,6 +26,7 @@ impl Sensor {
             SensorSource::Hwmon { chip, label } => format!("hwmon {chip}/{label}"),
             SensorSource::Nvml { index } => format!("nvml gpu{index}"),
             SensorSource::AioCoolant => "aio coolant".into(),
+            SensorSource::File { path } => format!("file {}", path.display()),
         }
     }
 
@@ -48,6 +49,16 @@ impl Sensor {
                 let nvml = nvml()?;
                 let dev = nvml.device_by_index(*index).context("NVML device")?;
                 Ok(dev.temperature(TemperatureSensor::Gpu).context("NVML temperature")? as f32)
+            }
+            SensorSource::File { path } => {
+                let s = fs::read_to_string(path)
+                    .with_context(|| format!("reading {}", path.display()))?;
+                let v: f32 = s
+                    .trim()
+                    .parse()
+                    .with_context(|| format!("{}: not a number", path.display()))?;
+                anyhow::ensure!(v.is_finite() && (-50.0..=200.0).contains(&v), "{v} °C out of range");
+                Ok(v)
             }
             SensorSource::AioCoolant => aio
                 .ok_or_else(|| anyhow!("no AIO opened"))?

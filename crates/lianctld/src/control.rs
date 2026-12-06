@@ -55,6 +55,11 @@ fn needs(cfg: &Config) -> (bool, bool) {
 }
 
 impl Hardware {
+    /// No devices at all (for --offline).
+    pub fn offline() -> Self {
+        Hardware { aio: None, tl: None }
+    }
+
     pub fn open(cfg: &Config, stop: &AtomicBool) -> Result<Self> {
         let (needs_tl, needs_aio) = needs(cfg);
         Self::open_needed(needs_tl, needs_aio, stop)
@@ -476,7 +481,8 @@ impl Controller {
             let eval = |off: f32| {
                 o.curves.iter().map(|(n, c)| demand(cs, n, c, off)).fold(0.0_f32, f32::max)
             };
-            let pct = o.governor.step(eval, dt).round();
+            let lost = o.curves.iter().any(|(n, _)| temps[cs[n].as_str()].is_none());
+            let pct = if lost { o.governor.failsafe() } else { o.governor.step(eval, dt).round() };
             if self.dry_run {
                 continue;
             }

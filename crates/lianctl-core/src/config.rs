@@ -52,6 +52,8 @@ pub enum SensorSource {
     },
     /// Coolant temperature reported by the AIO.
     AioCoolant,
+    /// A file holding a temperature in °C (e.g. written by your own script).
+    File { path: std::path::PathBuf },
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

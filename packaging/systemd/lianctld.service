@@ -1,0 +1,13 @@
+[Unit]
+Description=lianctl fan and pump curve daemon
+Documentation=file://%h/Projects/cv/pc-desktop/lianctl/README.md
+
+[Service]
+ExecStart=%h/.cargo/bin/lianctld
+Restart=on-failure
+RestartSec=3
+# Leave time for on-exit speeds to be written.
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target

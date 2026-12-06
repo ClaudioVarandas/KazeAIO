@@ -124,6 +124,10 @@ fn print_device(dev: &core::Device, ready: bool, t: &core::Telemetry) {
     if let Some(l) = &t.lcd {
         println!("    lcd      : {}x{} @ {} fps max", l.width, l.height, l.max_fps);
     }
+    if !t.fan_ports.is_empty() {
+        let p: Vec<String> = t.fan_ports.iter().map(|(p, n)| format!("port {p}: {n} fan(s)")).collect();
+        println!("    ports    : {}", p.join(", "));
+    }
     if !t.rgb_zones.is_empty() {
         println!("    rgb zones: {}", t.rgb_zones.len());
     }

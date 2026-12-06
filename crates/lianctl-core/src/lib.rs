@@ -5,6 +5,9 @@
 //! here, so an upstream API change — or vendoring the few drivers we use —
 //! touches this file and nothing else.
 
+pub mod config;
+pub mod curve;
+
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -106,6 +109,8 @@ pub fn identify_fan_lcds(devices: &mut [DeviceInfo]) {
 pub struct Telemetry {
     pub firmware: Option<String>,
     pub fan_rpm: Vec<u16>,
+    /// `(port, fan count)` for multi-port controllers.
+    pub fan_ports: Vec<(u8, u8)>,
     pub pump_rpm: Option<u16>,
     pub coolant_c: Option<f32>,
     pub lcd: Option<LcdInfo>,
@@ -172,6 +177,9 @@ impl Device {
         };
         if let Some(fan) = &self.inner.fan {
             t.fan_rpm = fan.read_fan_rpm().unwrap_or_default();
+            if fan.fan_slot_count() > 1 {
+                t.fan_ports = fan.fan_port_info();
+            }
             t.pump_rpm = fan.read_pump_rpm();
             t.coolant_c = fan.poll_coolant_temp();
         }
@@ -189,5 +197,92 @@ impl Device {
             t.lcd = Some(LcdInfo { width: s.width, height: s.height, max_fps: s.max_fps });
         }
         t
+    }
+
+    // ── Control ────────────────────────────────────────────────────────
+
+    fn fan(&self) -> Result<&dyn lianli_devices::traits::FanDevice> {
+        self.inner
+            .fan
+            .as_deref()
+            .with_context(|| format!("{} has no fan control", self.info.name))
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.inner.fan.as_ref().is_none_or(|f| f.is_ready_for_control())
+    }
+
+    /// Coolant temperature, if fresh (< 5 s old).
+    pub fn coolant_c(&self) -> Option<f32> {
+        self.inner.fan.as_ref()?.poll_coolant_temp()
+    }
+
+    /// Hand speed control to software (disables the hub's motherboard-PWM
+    /// follow mode on `port`). Call once before driving a port.
+    pub fn take_port(&self, port: u8) -> Result<()> {
+        let fan = self.fan()?;
+        if fan.supports_mb_sync() {
+            fan.set_mb_rpm_sync(port, false)?;
+        }
+        Ok(())
+    }
+
+    /// Give a port back to motherboard-PWM follow mode.
+    pub fn release_port(&self, port: u8) -> Result<()> {
+        let fan = self.fan()?;
+        if fan.supports_mb_sync() {
+            fan.set_mb_rpm_sync(port, true)?;
+        }
+        Ok(())
+    }
+
+    /// Tell an AIO that software owns cooling (stops its own fallback logic).
+    pub fn set_software_cooling(&self, active: bool) -> Result<()> {
+        self.fan()?.set_software_cooling_active(active);
+        Ok(())
+    }
+
+    /// Set every fan on a controller port. `percent` 0..=100.
+    pub fn set_port_percent(&self, port: u8, percent: f32) -> Result<()> {
+        let fan = self.fan()?;
+        fan.set_fan_speed(port, to_duty(percent, fan.stop_pwm()))
+    }
+
+    /// Set the AIO's own fan header. `percent` 0..=100.
+    pub fn set_aio_fan_percent(&self, percent: f32) -> Result<()> {
+        let fan = self.fan()?;
+        fan.set_fan_speed(0, to_duty(percent, fan.stop_pwm()))
+    }
+
+    /// Set the pump as percent of its RPM range (vendor RPM→PWM mapping).
+    pub fn set_pump_percent(&self, percent: f32) -> Result<()> {
+        let fan = self.fan()?;
+        if !fan.has_pump_control() {
+            anyhow::bail!("{} has no pump control", self.info.name);
+        }
+        fan.set_pump_curve_percent(0, percent.clamp(0.0, 100.0))
+    }
+}
+
+/// Percent → upstream duty byte (0..=255). Rounds up so the firmware's
+/// `duty*100/255` lands back on the requested percent. 0 maps to the
+/// device's "stop" PWM, as upstream's daemon does.
+fn to_duty(percent: f32, stop_pwm: u8) -> u8 {
+    let p = percent.clamp(0.0, 100.0);
+    if p <= 0.0 {
+        return stop_pwm;
+    }
+    (p * 255.0 / 100.0).ceil().min(255.0) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn duty_round_trips_through_firmware_percent() {
+        for p in 1..=100u32 {
+            let d = super::to_duty(p as f32, 1) as u32;
+            assert_eq!(d * 100 / 255, p, "percent {p}");
+        }
+        assert_eq!(super::to_duty(0.0, 1), 1);
     }
 }

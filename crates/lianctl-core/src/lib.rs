@@ -259,7 +259,7 @@ impl Device {
                 // ack ("ack mismatch, expected 0x41 got 0x40"). That failed read
                 // consumed the stale reply, so an immediate retry succeeds.
                 Err(e) if attempt < STALE_ACK_RETRIES && is_stale_ack(&e) => {
-                    tracing::debug!("{name}: stale LCD ack, retrying frame ({attempt})");
+                    tracing::info!("{name}: stale LCD ack, retrying frame ({attempt})");
                     attempt += 1;
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }

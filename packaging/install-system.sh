@@ -2,6 +2,10 @@
 # Install lianctld as a boot-time system service. Run: sudo ./packaging/install-system.sh
 # Expects binaries already built: cargo build --release
 set -eu
+if pacman -Qq lianctl >/dev/null 2>&1; then
+    echo "lianctl is installed as a pacman package — update it with makepkg/pacman instead"
+    exit 1
+fi
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 USER_NAME="${SUDO_USER:?run via sudo from your user account}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"

@@ -1,0 +1,66 @@
+# Local package of lianctl, built from the committed HEAD of this checkout.
+#   cd packaging/arch && makepkg -f
+# First install over a script install: sudo ./migrate-from-script.sh
+pkgname=lianctl
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc="Lian Li fan, pump, LCD and RGB control daemon (Galahad II Vision, UNI FAN TL)"
+arch=(x86_64)
+license=(MIT)
+depends=(gcc-libs glibc libjpeg-turbo libusb systemd-libs fontconfig)
+makedepends=(cargo git pkgconf)
+optdepends=(
+  'nvidia-utils: GPU temperature sensor (nvml)'
+  'openrgb: motherboard and RAM lighting via lianctl-openrgb.service'
+  'ttf-font: text for the screen HUD'
+)
+backup=()
+install=lianctl.install
+source=("lianctl::git+file://${startdir%/packaging/arch}"
+        lianctl.tmpfiles)
+sha256sums=(SKIP SKIP)
+
+pkgver() {
+  cd lianctl
+  printf '%s.r%s.g%s' \
+    "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" \
+    "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd lianctl
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd lianctl
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd lianctl
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo test --frozen --release
+}
+
+package() {
+  cd lianctl
+  install -Dm755 target/release/lianctld target/release/lianctl -t "$pkgdir/usr/bin/"
+  install -Dm755 packaging/openrgb/install-openrgb.sh "$pkgdir/usr/bin/lianctl-openrgb-setup"
+
+  sed 's|/usr/local/bin/|/usr/bin/|g' packaging/system/lianctld.service |
+    install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system/lianctld.service"
+  install -Dm644 packaging/openrgb/lianctl-openrgb.service -t "$pkgdir/usr/lib/systemd/system/"
+  install -Dm644 packaging/system/lianctl.sysusers "$pkgdir/usr/lib/sysusers.d/lianctl.conf"
+  install -Dm644 "$srcdir/lianctl.tmpfiles" "$pkgdir/usr/lib/tmpfiles.d/lianctl.conf"
+  install -Dm644 packaging/udev/60-lianctl.rules -t "$pkgdir/usr/lib/udev/rules.d/"
+
+  # Example config; copied to /etc/lianctl/config.toml on first install only
+  # (not owned by the package, so pacman never touches your config).
+  target/release/lianctld --print-default-config |
+    install -Dm644 /dev/stdin "$pkgdir/usr/share/lianctl/config.toml"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/lianctl/"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/lianctl/"
+}

@@ -1,5 +1,6 @@
 #!/bin/sh
 # Install the OpenRGB lighting profile (RAM + motherboard) as a system service.
+# (Installed as lianctl-openrgb-setup by the Arch package.)
 # Run with sudo from your user account: it copies YOUR ~/.config/OpenRGB
 # settings (detector list, zone sizes, the lianctl-red profile).
 set -eu
@@ -25,7 +26,10 @@ install -m 0644 "$SRC/OpenRGB.json" /etc/lianctl/openrgb/OpenRGB.json
 install -m 0644 "$SRC/profiles/$PROFILE.json" "/etc/lianctl/openrgb/profiles/$PROFILE.json"
 
 echo "→ lianctl-openrgb.service"
-install -m 0644 "$HERE/lianctl-openrgb.service" /etc/systemd/system/
+# The Arch package ships the unit in /usr/lib; a script install puts it in /etc.
+if [ ! -f /usr/lib/systemd/system/lianctl-openrgb.service ]; then
+    install -m 0644 "$HERE/lianctl-openrgb.service" /etc/systemd/system/
+fi
 systemctl daemon-reload
 systemctl enable lianctl-openrgb.service
 systemctl restart lianctl-openrgb.service

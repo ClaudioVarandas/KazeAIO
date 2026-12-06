@@ -1,0 +1,3 @@
+# Screen images: group lianctl may add files (lianctl images add).
+d /var/lib/lianctl         0770 lianctl lianctl -
+d /var/lib/lianctl/images  2775 lianctl lianctl -

@@ -1,0 +1,21 @@
+post_install() {
+  if [ ! -e /etc/lianctl/config.toml ]; then
+    install -Dm644 /usr/share/lianctl/config.toml /etc/lianctl/config.toml
+    echo ":: created /etc/lianctl/config.toml from the example"
+  fi
+  cat <<'MSG'
+:: lianctl next steps:
+   sudo usermod -aG lianctl $USER     # lianctl status/reload/images without sudo (log in again)
+   sudo systemctl enable --now lianctld
+   optional: lianctl-openrgb-setup    # motherboard/RAM lighting via an OpenRGB profile
+MSG
+}
+
+post_upgrade() {
+  # Pick up the new binary (the AIO needs ~15 s to re-init; fans hold meanwhile).
+  systemctl try-restart lianctld.service 2>/dev/null || true
+}
+
+pre_remove() {
+  systemctl disable --now lianctld.service lianctl-openrgb.service 2>/dev/null || true
+}

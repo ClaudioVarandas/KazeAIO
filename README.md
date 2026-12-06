@@ -194,6 +194,20 @@ The MSI Mystic Light headers and the RAM are not Lian Li devices. They are handl
 3. Run `sudo packaging/openrgb/install-openrgb.sh`. It copies the settings to
    `/etc/lianctl/openrgb` and enables the service.
 
+### Arch / CachyOS package
+
+`packaging/arch/PKGBUILD` builds a pacman package from the committed `HEAD` of this checkout:
+
+```sh
+cd packaging/arch && makepkg -f
+sudo pacman -U lianctl-*.pkg.tar.zst    # first time over a script install: sudo ./migrate-from-script.sh
+```
+
+The package puts the binaries in `/usr/bin` and the units, udev rules, sysusers and tmpfiles in
+`/usr/lib`. It also adds `lianctl-openrgb-setup`. `/etc/lianctl/config.toml` is created from
+`/usr/share/lianctl/config.toml` only if missing, and is never owned or overwritten by pacman.
+Upgrades restart `lianctld`. With the package installed, `install-system.sh` refuses to run.
+
 ### Talking to the daemon
 
 ```sh

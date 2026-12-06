@@ -11,6 +11,6 @@ lianctl-core.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 nvml-wrapper.workspace = true
-signal-hook.workspace = true
+libc.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

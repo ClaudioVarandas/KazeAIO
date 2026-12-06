@@ -71,10 +71,7 @@ fn run(args: Args) -> Result<()> {
     })?;
     info!("config {}{}", path.display(), if args.dry_run { " — DRY RUN" } else { "" });
 
-    let stop = Arc::new(AtomicBool::new(false));
-    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
-        signal_hook::flag::register(sig, Arc::clone(&stop))?;
-    }
+    let stop = install_signal_thread()?;
 
     let hw = Hardware::open(&cfg, &stop)?;
     let mut ctl = Controller::new(&cfg, hw, args.dry_run)?;
@@ -82,6 +79,36 @@ fn run(args: Args) -> Result<()> {
     let result = ctl.run(&stop);
     ctl.shutdown();
     result
+}
+
+/// Block SIGINT/SIGTERM in every thread (driver I/O threads inherit the
+/// mask, so a signal can't interrupt a USB read with EINTR) and take them
+/// synchronously on one dedicated thread instead. Must run before any
+/// device is opened.
+fn install_signal_thread() -> Result<Arc<AtomicBool>> {
+    // SAFETY: plain libc signal-set manipulation on local storage.
+    let set = unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGINT);
+        libc::sigaddset(&mut set, libc::SIGTERM);
+        let rc = libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        if rc != 0 {
+            bail!("pthread_sigmask failed: {rc}");
+        }
+        set
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    std::thread::Builder::new().name("signals".into()).spawn(move || loop {
+        let mut sig = 0;
+        // SAFETY: `set` is a valid, initialised sigset owned by this closure.
+        if unsafe { libc::sigwait(&set, &mut sig) } == 0 {
+            info!("received signal {sig}");
+            flag.store(true, Ordering::Relaxed);
+        }
+    })?;
+    Ok(stop)
 }
 
 // ── Hardware ───────────────────────────────────────────────────────────
@@ -163,6 +190,7 @@ struct Controller {
     /// curve name → sensor name
     curve_sensor: BTreeMap<String, String>,
     outputs: Vec<Output>,
+    last_rpm_log: Option<Instant>,
 }
 
 impl Controller {
@@ -207,6 +235,7 @@ impl Controller {
             sensors,
             curve_sensor: cfg.curves.iter().map(|(n, c)| (n.clone(), c.sensor.clone())).collect(),
             outputs,
+            last_rpm_log: None,
         })
     }
 
@@ -322,11 +351,37 @@ impl Controller {
             })
             .collect();
         let line = format!("{} | {}", t.join(" "), summary.join(" "));
-        if first || self.dry_run {
+        let rpm_due = self.last_rpm_log.is_none_or(|t| t.elapsed() >= Duration::from_secs(5));
+        if first || self.dry_run || rpm_due {
             info!("{line}");
         } else {
             debug!("{line}");
         }
+        if rpm_due {
+            self.last_rpm_log = Some(Instant::now());
+            info!("rpm  | {}", self.rpm_summary());
+        }
+    }
+
+    fn rpm_summary(&self) -> String {
+        let mut parts = Vec::new();
+        for o in &self.outputs {
+            match o.target {
+                Target::TlPort { port } => {
+                    let rpms = self.hw.tl.as_ref().unwrap().port_rpms();
+                    if let Some((_, r)) = rpms.iter().find(|(p, _)| *p == port) {
+                        parts.push(format!("{}={r:?}", o.name));
+                    }
+                }
+                Target::AioFan | Target::AioPump => {
+                    if let Some((f, p)) = self.hw.aio.as_ref().unwrap().aio_rpms() {
+                        let v = if o.target == Target::AioFan { f } else { p };
+                        parts.push(format!("{}={v}", o.name));
+                    }
+                }
+            }
+        }
+        parts.join(" ")
     }
 
     fn shutdown(&mut self) {

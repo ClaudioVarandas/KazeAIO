@@ -24,7 +24,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 ab_glyph = "0.2"
 imageproc = { version = "0.26", default-features = false, features = ["text"] }
 nvml-wrapper = "0.13"
-signal-hook = "0.4"
+libc = "0.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

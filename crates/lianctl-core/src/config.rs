@@ -211,9 +211,11 @@ smoothing_s = 3
 sensor = "coolant"
 points = [[26, 25], [30, 35], [33, 50], [36, 70], [40, 100]]
 
+# Pump percent maps onto 800–3600 RPM. Above ~2500 RPM gains are small
+# and noise is not, so stay moderate until the coolant is really warm.
 [curves.pump]
 sensor = "coolant"
-points = [[26, 50], [30, 60], [35, 80], [40, 100]]
+points = [[28, 40], [33, 50], [37, 65], [41, 100]]
 
 [curves.case_gpu]
 sensor = "gpu"

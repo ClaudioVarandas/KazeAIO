@@ -199,6 +199,27 @@ impl Device {
         t
     }
 
+    /// RPM per controller port (`fan_rpm` is ordered port by port).
+    pub fn port_rpms(&self) -> Vec<(u8, Vec<u16>)> {
+        let Some(fan) = &self.inner.fan else { return Vec::new() };
+        let rpms = fan.read_fan_rpm().unwrap_or_default();
+        let mut out = Vec::new();
+        let mut i = 0;
+        for (port, count) in fan.fan_port_info() {
+            let n = count as usize;
+            out.push((port, rpms.get(i..i + n).map(<[u16]>::to_vec).unwrap_or_default()));
+            i += n;
+        }
+        out
+    }
+
+    /// `(fan rpm, pump rpm)` from the AIO's latest handshake.
+    pub fn aio_rpms(&self) -> Option<(u16, u16)> {
+        let fan = self.inner.fan.as_ref()?;
+        let f = fan.read_fan_rpm().ok()?.first().copied()?;
+        Some((f, fan.read_pump_rpm()?))
+    }
+
     // ── LCD ────────────────────────────────────────────────────────────
 
     /// Screen size, if the device has one.

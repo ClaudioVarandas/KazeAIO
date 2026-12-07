@@ -6,6 +6,7 @@
 //! touches this file and nothing else.
 
 pub mod config;
+pub mod images;
 pub mod curve;
 pub mod ipc;
 pub mod render;

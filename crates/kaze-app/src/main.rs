@@ -3,6 +3,9 @@
 
 slint::include_modules!();
 
+mod curves;
+
+use std::collections::HashMap;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,6 +21,13 @@ fn main() -> anyhow::Result<()> {
     slint::BackendSelector::new().select()?;
     slint::set_xdg_app_id("kaze")?;
     let ui = AppWindow::new()?;
+    // Optional start page: kaze-app [geral|curvas].
+    if let Some(page) = std::env::args().nth(1) {
+        ui.set_page(match page.as_str() {
+            "curvas" | "curves" => 1,
+            _ => 0,
+        });
+    }
 
     let weak = ui.as_weak();
     ui.on_pick_profile(move |name| {
@@ -33,6 +43,8 @@ fn main() -> anyhow::Result<()> {
         let seconds = if boosting { 0 } else { 600 };
         thread::spawn(move || command(weak, Request::Boost { seconds }));
     });
+
+    curves::init(&ui);
 
     let weak = ui.as_weak();
     thread::spawn(move || poll(weak));
@@ -55,6 +67,7 @@ fn command(weak: Weak<AppWindow>, req: Request) {
 fn poll(weak: Weak<AppWindow>) {
     let mut history = History::default();
     let mut last_history: Option<Instant> = None;
+    let mut need_curves = true;
     loop {
         let status = match ipc::request(&Request::Status) {
             Ok(Response::Status(s)) => Ok(s),
@@ -66,6 +79,14 @@ fn poll(weak: Weak<AppWindow>) {
             if let Ok(Response::History(h)) = ipc::request(&Request::History) {
                 history = h;
                 last_history = Some(Instant::now());
+            }
+        }
+        if status.is_err() {
+            need_curves = true;
+        } else if need_curves {
+            if let Ok(info) = curves::fetch() {
+                need_curves = false;
+                let _ = weak.upgrade_in_event_loop(move |ui| curves::set_info(&ui, info));
             }
         }
         let view = status.map(|s| View::new(&s, &history));
@@ -80,6 +101,7 @@ fn poll(weak: Weak<AppWindow>) {
 struct View {
     profile: String,
     profiles: Vec<String>,
+    temps: HashMap<String, f32>,
     sensors: Vec<(String, String, Color, bool)>,
     outputs: Vec<(String, f32, String, String)>,
     lines: Vec<(Color, String)>,
@@ -102,14 +124,13 @@ impl View {
             ("normal".into(), rgb(0x4ade80))
         };
 
-        let mut profiles: Vec<String> =
-            PROFILE_ORDER.iter().filter(|p| s.profiles.iter().any(|x| x == *p)).map(|p| p.to_string()).collect();
-        profiles.extend(s.profiles.iter().filter(|p| !PROFILE_ORDER.contains(&p.as_str())).cloned());
+        let profiles = order_profiles(&s.profiles);
 
         let (lines, axis) = chart(h);
         View {
             profile: s.profile.clone().unwrap_or_default(),
             profiles,
+            temps: s.sensors.iter().filter_map(|x| Some((x.name.clone(), x.celsius?))).collect(),
             sensors: s
                 .sensors
                 .iter()
@@ -145,13 +166,15 @@ fn apply(ui: &AppWindow, view: Result<View, String>) {
         Ok(v) => v,
         Err(reason) => {
             ui.set_online(false);
-            ui.set_offline_reason(reason.into());
+            ui.set_offline_reason(reason.clone().into());
             ui.set_state_text("kazed parado".into());
             ui.set_state_color(rgb(0xf87171));
+            curves::set_offline(ui, &reason);
             return;
         }
     };
     ui.set_online(true);
+    curves::set_live(ui, Some(v.profile.clone()).filter(|p| !p.is_empty()), v.temps);
     ui.set_profile(v.profile.into());
     ui.set_profile_labels(strings(v.profiles.iter().map(|p| profile_label(p))));
     ui.set_profiles(strings(v.profiles.into_iter()));
@@ -218,6 +241,14 @@ fn chart(h: &History) -> (Vec<(Color, String)>, (String, String, String)) {
         })
         .collect();
     (lines, (format!("{hi:.0}°"), format!("{:.0}°", (hi + lo) / 2.0), format!("{lo:.0}°")))
+}
+
+/// Known profiles in calm-to-loud order, then any others.
+fn order_profiles(names: &[String]) -> Vec<String> {
+    let mut out: Vec<String> =
+        PROFILE_ORDER.iter().filter(|p| names.iter().any(|x| x == *p)).map(|p| p.to_string()).collect();
+    out.extend(names.iter().filter(|p| !PROFILE_ORDER.contains(&p.as_str())).cloned());
+    out
 }
 
 fn sensor_label(n: &str) -> String {

@@ -20,6 +20,25 @@ export struct ChartLine {
     commands: string,
 }
 
+export struct CurvePoint {
+    t: float,
+    p: float,
+}
+
+export struct Tick {
+    // 0..1 along the axis.
+    pos: float,
+    label: string,
+}
+
+export struct CurveItem {
+    name: string,
+    label: string,
+    detail: string,
+    outputs: string,
+    dirty: bool,
+}
+
 export global Palette {
     out property <color> bg: #121016;
     out property <color> panel: #17141c;
@@ -289,6 +308,382 @@ component Placeholder inherits Rectangle {
     }
 }
 
+component CurveEditor inherits Rectangle {
+    in property <[CurvePoint]> points;
+    in property <float> t-min: 20;
+    in property <float> t-max: 100;
+    in property <[Tick]> x-ticks;
+    // Paths in a 1000 × 1000 box (x by temperature, y by percent, 0 at top).
+    in property <string> line-path;
+    in property <string> fill-path;
+    in property <bool> has-now;
+    in property <float> now-t;
+    in property <float> now-p;
+    in property <string> now-label;
+    in property <color> accent;
+    callback moved(int, float, float);
+    callback add(float, float);
+    callback remove(int);
+    pure callback hit(float, float, float, float) -> int;
+
+    property <int> drag: -1;
+
+    VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            // y axis
+            Rectangle {
+                width: 38px;
+                for v in [100, 75, 50, 25, 0]: Text {
+                    y: (1 - v / 100) * (parent.height - 1px) - self.height / 2;
+                    width: parent.width;
+                    text: v + "%";
+                    color: Palette.muted;
+                    font-size: 11px;
+                    horizontal-alignment: right;
+                }
+            }
+            plot := Rectangle {
+                border-width: 1px;
+                border-color: Palette.line;
+                border-radius: 4px;
+                for v in [75, 50, 25]: Rectangle {
+                    y: (1 - v / 100) * parent.height;
+                    height: 1px;
+                    background: Palette.line.with-alpha(0.6);
+                }
+                for tk in root.x-ticks: Rectangle {
+                    x: tk.pos * parent.width;
+                    width: 1px;
+                    background: Palette.line.with-alpha(0.6);
+                }
+                Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: 1000;
+                    viewbox-height: 1000;
+                    commands: root.fill-path;
+                    fill: root.accent.with-alpha(0.12);
+                    visible: root.fill-path != "";
+                }
+                Path {
+                    width: parent.width;
+                    height: parent.height;
+                    viewbox-width: 1000;
+                    viewbox-height: 1000;
+                    commands: root.line-path;
+                    stroke: root.accent;
+                    stroke-width: 2.5px;
+                    visible: root.line-path != "";
+                }
+                // Where the curve sits right now.
+                if root.has-now: Rectangle {
+                    x: (root.now-t - root.t-min) / (root.t-max - root.t-min) * parent.width;
+                    width: 1px;
+                    background: Palette.text.with-alpha(0.35);
+                }
+                if root.has-now: Rectangle {
+                    x: (root.now-t - root.t-min) / (root.t-max - root.t-min) * parent.width - 5px;
+                    y: (1 - root.now-p / 100) * parent.height - 5px;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: Palette.text;
+                }
+                if root.has-now: Rectangle {
+                    property <length> px: (root.now-t - root.t-min) / (root.t-max - root.t-min) * parent.width;
+                    x: self.px + 10px + self.width > parent.width ? self.px - 10px - self.width : self.px + 10px;
+                    y: 8px;
+                    width: nl.preferred-width + 14px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: Palette.bg.with-alpha(0.85);
+                    nl := Text {
+                        text: root.now-label;
+                        color: Palette.text;
+                        font-size: 12px;
+                    }
+                }
+                for pt[i] in root.points: Rectangle {
+                    property <bool> active: root.drag == i;
+                    x: (pt.t - root.t-min) / (root.t-max - root.t-min) * parent.width - self.width / 2;
+                    y: (1 - pt.p / 100) * parent.height - self.height / 2;
+                    width: self.active ? 18px : 14px;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: Palette.card;
+                    border-width: 3px;
+                    border-color: root.accent;
+                    animate width { duration: 100ms; }
+                }
+                // Readout of the point being dragged.
+                if root.drag >= 0 && root.drag < root.points.length: Rectangle {
+                    property <CurvePoint> pt: root.points[root.drag];
+                    property <length> px: (self.pt.t - root.t-min) / (root.t-max - root.t-min) * parent.width;
+                    property <length> py: (1 - self.pt.p / 100) * parent.height;
+                    x: max(0, min(parent.width - self.width, self.px - self.width / 2));
+                    y: self.py - 40px < 0 ? self.py + 16px : self.py - 40px;
+                    width: dl.preferred-width + 16px;
+                    height: 24px;
+                    border-radius: 6px;
+                    background: root.accent;
+                    dl := Text {
+                        text: round(parent.pt.t) + "° → " + round(parent.pt.p) + "%";
+                        color: #ffffff;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                }
+                ta := TouchArea {
+                    mouse-cursor: root.drag >= 0 ? MouseCursor.grabbing : MouseCursor.crosshair;
+                    pointer-event(ev) => {
+                        if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                            root.drag = root.hit(self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px);
+                        } else if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right {
+                            root.remove(root.hit(self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px));
+                        } else if ev.kind == PointerEventKind.up {
+                            root.drag = -1;
+                        }
+                    }
+                    moved => {
+                        if root.drag >= 0 {
+                            root.moved(root.drag,
+                                root.t-min + self.mouse-x / self.width * (root.t-max - root.t-min),
+                                100 - self.mouse-y / self.height * 100);
+                        }
+                    }
+                    double-clicked => {
+                        if root.hit(self.mouse-x / 1px, self.mouse-y / 1px, self.width / 1px, self.height / 1px) < 0 {
+                            root.add(root.t-min + self.mouse-x / self.width * (root.t-max - root.t-min),
+                                100 - self.mouse-y / self.height * 100);
+                        }
+                    }
+                }
+            }
+        }
+        // x axis
+        Rectangle {
+            height: 14px;
+            Rectangle {
+                x: 46px;
+                width: parent.width - 46px;
+                for tk in root.x-ticks: Text {
+                    x: tk.pos * parent.width - self.width / 2;
+                    text: tk.label;
+                    color: Palette.muted;
+                    font-size: 11px;
+                }
+            }
+        }
+    }
+}
+
+component CurvesPage inherits VerticalLayout {
+    in property <[string]> profiles;
+    in property <[string]> profile-labels;
+    in property <string> edit-profile;
+    in property <string> active-profile-label;
+    in property <[CurveItem]> curves;
+    in property <string> curve;
+    in property <[CurvePoint]> points;
+    in property <float> t-min;
+    in property <float> t-max;
+    in property <[Tick]> x-ticks;
+    in property <string> line-path;
+    in property <string> fill-path;
+    in property <bool> has-now;
+    in property <float> now-t;
+    in property <float> now-p;
+    in property <string> now-label;
+    in property <int> dirty-count;
+    in property <bool> saving;
+    in property <string> message;
+    in property <bool> message-bad;
+    in property <bool> loaded;
+    in property <color> accent;
+
+    callback pick-profile(string);
+    callback pick-curve(string);
+    callback moved(int, float, float);
+    callback add(float, float);
+    callback remove(int);
+    pure callback hit(float, float, float, float) -> int;
+    callback save();
+    callback revert();
+
+    padding: 24px;
+    spacing: 16px;
+
+    HorizontalLayout {
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: "Curvas";
+                font-size: 22px;
+                font-weight: 700;
+                color: Palette.text;
+            }
+        }
+        Rectangle { }
+        if root.profiles.length > 0: VerticalLayout {
+            spacing: 4px;
+            Segmented {
+                width: 360px;
+                options: root.profiles;
+                labels: root.profile-labels;
+                current: root.edit-profile;
+                picked(p) => {
+                    root.pick-profile(p);
+                }
+            }
+            Text {
+                text: root.edit-profile == "" ? "" : "perfil ativo: " + root.active-profile-label;
+                color: Palette.muted;
+                font-size: 11px;
+                horizontal-alignment: right;
+            }
+        }
+    }
+
+    if !root.loaded: Card {
+        vertical-stretch: 1;
+        Placeholder {
+            title: "A carregar as curvas…";
+            body: root.message;
+        }
+    }
+
+    if root.loaded: HorizontalLayout {
+        spacing: 16px;
+        vertical-stretch: 1;
+        VerticalLayout {
+            width: 210px;
+            spacing: 8px;
+            for c in root.curves: Rectangle {
+                property <bool> sel: c.name == root.curve;
+                height: 68px;
+                border-radius: 10px;
+                background: self.sel ? root.accent.with-alpha(0.14) : cta.has-hover ? #ffffff0a : Palette.card;
+                border-width: 1px;
+                border-color: self.sel ? root.accent.with-alpha(0.6) : Palette.line;
+                animate background { duration: 120ms; }
+                VerticalLayout {
+                    padding: 12px;
+                    padding-top: 10px;
+                    spacing: 3px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: c.label;
+                            color: Palette.text;
+                            font-weight: 600;
+                        }
+                        if c.dirty: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 7px;
+                                height: 7px;
+                                border-radius: 3.5px;
+                                background: Palette.warn;
+                            }
+                        }
+                        Rectangle { }
+                        Text {
+                            text: c.detail;
+                            color: Palette.muted;
+                            font-size: 12px;
+                        }
+                    }
+                    Text {
+                        text: c.outputs;
+                        color: Palette.muted;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                }
+                cta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.pick-curve(c.name);
+                    }
+                }
+            }
+            Rectangle { }
+            Text {
+                text: "Arrasta os pontos. Duplo clique acrescenta um ponto, clique direito remove.";
+                color: Palette.muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            spacing: 12px;
+            Card {
+                vertical-stretch: 1;
+                CurveEditor {
+                    x: 16px;
+                    y: 16px;
+                    width: parent.width - 32px;
+                    height: parent.height - 32px;
+                    points: root.points;
+                    t-min: root.t-min;
+                    t-max: root.t-max;
+                    x-ticks: root.x-ticks;
+                    line-path: root.line-path;
+                    fill-path: root.fill-path;
+                    has-now: root.has-now;
+                    now-t: root.now-t;
+                    now-p: root.now-p;
+                    now-label: root.now-label;
+                    accent: root.accent;
+                    moved(i, t, p) => {
+                        root.moved(i, t, p);
+                    }
+                    add(t, p) => {
+                        root.add(t, p);
+                    }
+                    remove(i) => {
+                        root.remove(i);
+                    }
+                    hit(x, y, w, h) => {
+                        root.hit(x, y, w, h)
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                PillButton {
+                    text: root.saving ? "A guardar…" : root.dirty-count > 1 ? "Guardar (" + root.dirty-count + ")" : "Guardar";
+                    tint: root.dirty-count > 0 && !root.saving ? root.accent : Palette.muted;
+                    clicked => {
+                        if root.dirty-count > 0 && !root.saving {
+                            root.save();
+                        }
+                    }
+                }
+                PillButton {
+                    text: "Repor";
+                    tint: root.dirty-count > 0 && !root.saving ? Palette.text : Palette.muted;
+                    clicked => {
+                        if root.dirty-count > 0 && !root.saving {
+                            root.revert();
+                        }
+                    }
+                }
+                Text {
+                    text: root.message;
+                    color: root.message-bad ? Palette.bad : Palette.muted;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Kaze";
     background: Palette.bg;
@@ -318,6 +713,37 @@ export component AppWindow inherits Window {
 
     callback pick-profile(string);
     callback boost();
+
+    // Curves page.
+    in property <[string]> c-profiles;
+    in property <[string]> c-profile-labels;
+    in property <string> c-edit-profile;
+    in property <string> c-active-label;
+    in property <[CurveItem]> c-curves;
+    in property <string> c-curve;
+    in property <[CurvePoint]> c-points;
+    in property <float> c-t-min: 20;
+    in property <float> c-t-max: 100;
+    in property <[Tick]> c-x-ticks;
+    in property <string> c-line-path;
+    in property <string> c-fill-path;
+    in property <bool> c-has-now;
+    in property <float> c-now-t;
+    in property <float> c-now-p;
+    in property <string> c-now-label;
+    in property <int> c-dirty-count;
+    in property <bool> c-saving;
+    in property <string> c-message;
+    in property <bool> c-message-bad;
+    in property <bool> c-loaded;
+    callback c-pick-profile(string);
+    callback c-pick-curve(string);
+    callback c-moved(int, float, float);
+    callback c-add(float, float);
+    callback c-remove(int);
+    pure callback c-hit(float, float, float, float) -> int;
+    callback c-save();
+    callback c-revert();
 
     property <color> accent: root.online ? Palette.profile-color(root.profile) : Palette.muted;
 
@@ -359,7 +785,10 @@ export component AppWindow inherits Window {
                 NavItem {
                     text: "Curvas";
                     accent: root.accent;
-                    enabled: false;
+                    active: root.page == 1;
+                    clicked => {
+                        root.page = 1;
+                    }
                 }
                 NavItem {
                     text: "Ecrãs";
@@ -538,6 +967,54 @@ export component AppWindow inherits Window {
                     wrap: word-wrap;
                     horizontal-stretch: 1;
                 }
+            }
+        }
+            if root.page == 1: CurvesPage {
+            profiles: root.c-profiles;
+            profile-labels: root.c-profile-labels;
+            edit-profile: root.c-edit-profile;
+            active-profile-label: root.c-active-label;
+            curves: root.c-curves;
+            curve: root.c-curve;
+            points: root.c-points;
+            t-min: root.c-t-min;
+            t-max: root.c-t-max;
+            x-ticks: root.c-x-ticks;
+            line-path: root.c-line-path;
+            fill-path: root.c-fill-path;
+            has-now: root.c-has-now;
+            now-t: root.c-now-t;
+            now-p: root.c-now-p;
+            now-label: root.c-now-label;
+            dirty-count: root.c-dirty-count;
+            saving: root.c-saving;
+            message: root.c-message;
+            message-bad: root.c-message-bad;
+            loaded: root.c-loaded;
+            accent: root.accent;
+            pick-profile(p) => {
+                root.c-pick-profile(p);
+            }
+            pick-curve(c) => {
+                root.c-pick-curve(c);
+            }
+            moved(i, t, p) => {
+                root.c-moved(i, t, p);
+            }
+            add(t, p) => {
+                root.c-add(t, p);
+            }
+            remove(i) => {
+                root.c-remove(i);
+            }
+            hit(x, y, w, h) => {
+                root.c-hit(x, y, w, h)
+            }
+            save => {
+                root.c-save();
+            }
+            revert => {
+                root.c-revert();
             }
         }
     }

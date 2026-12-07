@@ -194,7 +194,19 @@ The MSI Mystic Light headers and the RAM are not Lian Li devices. They are handl
 3. Run `sudo packaging/openrgb/install-openrgb.sh`. It copies the settings to
    `/etc/kaze/openrgb` and enables the service.
 
-### Arch / CachyOS package
+### Desktop app
+
+`kaze-app` (menu: **Kaze**; `kaze-app curvas` opens on the curves page):
+
+- **Visão geral** — profile switch, temperatures with a 30-minute chart,
+  every fan and the pump (percent, rpm), boost.
+- **Curvas** — one editor per profile: drag points, double-click adds one,
+  right-click removes one; the marker shows where the curve sits now.
+  **Guardar** sends the edits to kazed, which validates them, keeps the
+  previous file as `config.toml.bak`, rewrites only those lines (comments
+  stay) and applies them without a restart.
+
+## Arch / CachyOS package
 
 `packaging/arch/PKGBUILD` builds a pacman package from the committed `HEAD` of this checkout:
 

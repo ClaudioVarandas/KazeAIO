@@ -19,7 +19,7 @@ systemctl disable --now lianctld.service lianctl-openrgb.service 2>/dev/null || 
 echo "→ config → /etc/kaze"
 install -d -m 0755 /etc/kaze
 if [ -f /etc/lianctl/config.toml ]; then
-    sed 's#/var/lib/lianctl#/var/lib/kaze#g' /etc/lianctl/config.toml > /etc/kaze/config.toml
+    sed -e 's#lianctld#kazed#g' -e 's#lianctl#kaze#g' /etc/lianctl/config.toml > /etc/kaze/config.toml
     chmod 0644 /etc/kaze/config.toml
 fi
 if [ -d /etc/lianctl/openrgb ]; then

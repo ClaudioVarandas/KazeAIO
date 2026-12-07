@@ -6,7 +6,7 @@
 set -eu
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo"; exit 1; }
 HERE=$(dirname "$(readlink -f "$0")")
-PKG=$(ls -t "$HERE"/kaze-cooling-*.pkg.tar.zst 2>/dev/null | grep -v debug | head -1 || true)
+PKG=$(ls -t "$HERE"/kaze-aio-*.pkg.tar.zst 2>/dev/null | grep -v debug | head -1 || true)
 [ -n "$PKG" ] || { echo "no package in $HERE — run makepkg -f there first (as your user)"; exit 1; }
 
 echo "→ installing $(basename "$PKG")"
@@ -40,6 +40,6 @@ if [ "$OPENRGB_WAS_ENABLED" = yes ]; then
     systemctl enable --now kaze-openrgb.service
 fi
 echo
-echo "Done: $(pacman -Q kaze-cooling). The AIO needs ~15 s to re-init."
+echo "Done: $(pacman -Q kaze-aio). The AIO needs ~15 s to re-init."
 echo "  kaze status"
-echo "Updates from now on: commit, then cd packaging/arch && makepkg -f (--nodeps if cargo comes from rustup) && sudo pacman -U kaze-cooling-*.pkg.tar.zst"
+echo "Updates from now on: commit, then cd packaging/arch && makepkg -f (--nodeps if cargo comes from rustup) && sudo pacman -U kaze-aio-*.pkg.tar.zst"

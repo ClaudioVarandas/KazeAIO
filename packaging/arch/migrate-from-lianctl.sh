@@ -7,7 +7,7 @@ set -eu
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo"; exit 1; }
 : "${SUDO_USER:?run via sudo from your user}"
 HERE=$(dirname "$(readlink -f "$0")")
-PKG=$(ls -t "$HERE"/kaze-cooling-*.pkg.tar.zst 2>/dev/null | grep -v debug | head -1 || true)
+PKG=$(ls -t "$HERE"/kaze-aio-*.pkg.tar.zst 2>/dev/null | grep -v debug | head -1 || true)
 [ -n "$PKG" ] || { echo "no kaze package in $HERE — run makepkg -f --nodeps there first"; exit 1; }
 
 echo "→ installing $(basename "$PKG") (no files shared with lianctl)"
@@ -64,6 +64,6 @@ if [ -d /etc/kaze/openrgb ]; then
     systemctl enable --now kaze-openrgb.service
 fi
 echo
-echo "Done: $(pacman -Q kaze-cooling). The AIO needs ~15 s to re-init."
+echo "Done: $(pacman -Q kaze-aio). The AIO needs ~15 s to re-init."
 echo "Log out and back in (group kaze), then: kaze status"
 echo "Old files: /etc/lianctl.old /var/lib/lianctl.old (delete when happy)."

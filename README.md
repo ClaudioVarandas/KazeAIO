@@ -200,10 +200,10 @@ The MSI Mystic Light headers and the RAM are not Lian Li devices. They are handl
 
 ```sh
 cd packaging/arch && makepkg -f
-sudo pacman -U kaze-cooling-*.pkg.tar.zst    # first time over a script install: sudo ./migrate-from-script.sh
+sudo pacman -U kaze-aio-*.pkg.tar.zst    # first time over a script install: sudo ./migrate-from-script.sh
 ```
 
-The package is named `kaze-cooling`, because the AUR's `kaze` is an unrelated music player that AUR helpers would otherwise swap in. Coming from the old `lianctl` package: build, then run `sudo ./migrate-from-lianctl.sh` once.
+The package is named `kaze-aio`, because the AUR's `kaze` is an unrelated music player that AUR helpers would otherwise swap in. Coming from the old `lianctl` package: build, then run `sudo ./migrate-from-lianctl.sh` once.
 
 The package puts the binaries in `/usr/bin` and the units, udev rules, sysusers and tmpfiles in
 `/usr/lib`. It also adds `kaze-openrgb-setup`. `/etc/kaze/config.toml` is created from

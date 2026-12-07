@@ -13,7 +13,8 @@ PlasmoidItem {
     id: root
 
     readonly property int pollMs: 2000
-    readonly property int histLen: 300 // 10 min of samples
+    // Sparklines: the last 10 min of kazed's history (one sample per 5 s).
+    readonly property int histLen: 120
 
     property var st: null
     property bool online: false
@@ -96,13 +97,18 @@ PlasmoidItem {
         online = true;
         offlineReason = "";
         if (pendingProfile !== "" && s.profile === pendingProfile) pendingProfile = "";
-        const next = {};
-        for (const sn of s.sensors) {
-            const arr = (hist[sn.name] || []).slice(-(histLen - 1));
-            arr.push(sn.celsius);
-            next[sn.name] = arr;
+    }
+
+    function onHistory(data) {
+        if (data["exit code"] !== 0) return;
+        try {
+            const h = JSON.parse(data.stdout);
+            const next = {};
+            for (const s of h.series) next[s.name] = s.celsius.slice(-histLen);
+            hist = next;
+        } catch (e) {
+            // keep the previous history
         }
-        hist = next;
     }
 
     function run(args) {
@@ -124,6 +130,14 @@ PlasmoidItem {
         connectedSources: ["kaze status --json"]
         interval: root.pollMs
         onNewData: (source, data) => root.onStatus(data)
+    }
+
+    P5Support.DataSource {
+        id: historyPoll
+        engine: "executable"
+        connectedSources: ["kaze history"]
+        interval: 10000
+        onNewData: (source, data) => root.onHistory(data)
     }
 
     P5Support.DataSource {

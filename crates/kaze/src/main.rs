@@ -50,6 +50,8 @@ enum Cmd {
     /// Every fan and the pump at 100% for a while (e.g. 10m, 90s, 1h), then
     /// back to the profile. `off` cancels.
     Boost { duration: String },
+    /// Last 30 min of sensor readings (one sample every 5 s), as JSON.
+    History,
     /// Show "port-fan" numbers on every fan LCD to map them physically.
     Identify {
         /// Also save the rendered cards as JPEGs in this directory.
@@ -130,6 +132,14 @@ fn main() -> Result<()> {
         Cmd::Status => status(cli.json),
         Cmd::Reload => reload(),
         Cmd::Profile { name: None } => profile_show(),
+        Cmd::History => match core::ipc::request(&core::ipc::Request::History)? {
+            core::ipc::Response::History(h) => {
+                println!("{}", serde_json::to_string(&h)?);
+                Ok(())
+            }
+            core::ipc::Response::Error { message } => anyhow::bail!("{message}"),
+            _ => anyhow::bail!("unexpected reply"),
+        },
         Cmd::Profile { name: Some(name) } => send(&core::ipc::Request::Profile { name }),
         Cmd::Boost { duration } => send(&core::ipc::Request::Boost { seconds: parse_duration(&duration)? }),
         Cmd::List => list(cli.json),

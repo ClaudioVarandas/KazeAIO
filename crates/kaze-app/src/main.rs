@@ -1,0 +1,275 @@
+//! Kaze desktop app. Polls kazed over its socket (status every second,
+//! history every 5 s) and sends profile/boost requests.
+
+slint::include_modules!();
+
+use std::thread;
+use std::time::{Duration, Instant};
+
+use kaze_core::ipc::{self, History, Request, Response, Status};
+use slint::{Color, ModelRc, SharedString, VecModel, Weak};
+
+const PROFILE_ORDER: [&str; 3] = ["silent", "balance", "performance"];
+
+fn main() -> anyhow::Result<()> {
+    // Wayland app id = desktop file name, so the window gets the Kaze icon.
+    slint::set_xdg_app_id("kaze")?;
+    let ui = AppWindow::new()?;
+
+    let weak = ui.as_weak();
+    ui.on_pick_profile(move |name| {
+        let weak = weak.clone();
+        let name = name.to_string();
+        thread::spawn(move || command(weak, Request::Profile { name }));
+    });
+
+    let weak = ui.as_weak();
+    ui.on_boost(move || {
+        let boosting = weak.upgrade().is_some_and(|u| u.get_boosting());
+        let weak = weak.clone();
+        let seconds = if boosting { 0 } else { 600 };
+        thread::spawn(move || command(weak, Request::Boost { seconds }));
+    });
+
+    let weak = ui.as_weak();
+    thread::spawn(move || poll(weak));
+
+    ui.run()?;
+    Ok(())
+}
+
+/// Send a state-changing request; show its error, if any.
+fn command(weak: Weak<AppWindow>, req: Request) {
+    let error = match ipc::request(&req) {
+        Ok(Response::Ok { .. }) => String::new(),
+        Ok(Response::Error { message }) => message,
+        Ok(_) => "resposta inesperada do kazed".into(),
+        Err(e) => format!("{e:#}"),
+    };
+    let _ = weak.upgrade_in_event_loop(move |ui| ui.set_error(error.into()));
+}
+
+fn poll(weak: Weak<AppWindow>) {
+    let mut history = History::default();
+    let mut last_history: Option<Instant> = None;
+    loop {
+        let status = match ipc::request(&Request::Status) {
+            Ok(Response::Status(s)) => Ok(s),
+            Ok(Response::Error { message }) => Err(message),
+            Ok(_) => Err("resposta inesperada do kazed".into()),
+            Err(e) => Err(format!("{e:#}")),
+        };
+        if status.is_ok() && last_history.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+            if let Ok(Response::History(h)) = ipc::request(&Request::History) {
+                history = h;
+                last_history = Some(Instant::now());
+            }
+        }
+        let view = status.map(|s| View::new(&s, &history));
+        if weak.upgrade_in_event_loop(move |ui| apply(&ui, view)).is_err() {
+            return; // window closed
+        }
+        thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Everything the UI shows, built off the UI thread (models are not Send).
+struct View {
+    profile: String,
+    profiles: Vec<String>,
+    sensors: Vec<(String, String, Color, bool)>,
+    outputs: Vec<(String, f32, String, String)>,
+    lines: Vec<(Color, String)>,
+    axis: (String, String, String),
+    boost_left: Option<u64>,
+    state: (String, Color),
+}
+
+impl View {
+    fn new(s: &Status, h: &History) -> Self {
+        let lost: Vec<&str> = s.sensors.iter().filter(|x| x.lost).map(|x| x.name.as_str()).collect();
+        let phase = if s.phase.is_empty() { "running" } else { s.phase.as_str() };
+        let state = if !lost.is_empty() {
+            (format!("sensor perdido: {}", lost.iter().map(|n| sensor_label(n)).collect::<Vec<_>>().join(", ")), rgb(0xf87171))
+        } else if phase != "running" {
+            (phase.to_string(), rgb(0xfbbf24))
+        } else if let Some(left) = s.boost_left_s {
+            (format!("boost · {}", mmss(left)), rgb(0xfbbf24))
+        } else {
+            ("normal".into(), rgb(0x4ade80))
+        };
+
+        let mut profiles: Vec<String> =
+            PROFILE_ORDER.iter().filter(|p| s.profiles.iter().any(|x| x == *p)).map(|p| p.to_string()).collect();
+        profiles.extend(s.profiles.iter().filter(|p| !PROFILE_ORDER.contains(&p.as_str())).cloned());
+
+        let (lines, axis) = chart(h);
+        View {
+            profile: s.profile.clone().unwrap_or_default(),
+            profiles,
+            sensors: s
+                .sensors
+                .iter()
+                .map(|x| {
+                    let v = x.celsius.map_or("--".into(), |c| format!("{c:.0}°"));
+                    (sensor_label(&x.name), v, sensor_color(&x.name), x.lost)
+                })
+                .collect(),
+            outputs: s
+                .outputs
+                .iter()
+                .map(|o| {
+                    let pct = o.percent.unwrap_or(0.0);
+                    let rpm = if o.rpm.is_empty() {
+                        String::new()
+                    } else {
+                        let avg = o.rpm.iter().map(|&r| r as u32).sum::<u32>() / o.rpm.len() as u32;
+                        format!("{avg} rpm")
+                    };
+                    (output_label(&o.name), pct / 100.0, format!("{pct:.0}%"), rpm)
+                })
+                .collect(),
+            lines,
+            axis,
+            boost_left: s.boost_left_s,
+            state,
+        }
+    }
+}
+
+fn apply(ui: &AppWindow, view: Result<View, String>) {
+    let v = match view {
+        Ok(v) => v,
+        Err(reason) => {
+            ui.set_online(false);
+            ui.set_offline_reason(reason.into());
+            ui.set_state_text("kazed parado".into());
+            ui.set_state_color(rgb(0xf87171));
+            return;
+        }
+    };
+    ui.set_online(true);
+    ui.set_profile(v.profile.into());
+    ui.set_profile_labels(strings(v.profiles.iter().map(|p| profile_label(p))));
+    ui.set_profiles(strings(v.profiles.into_iter()));
+    ui.set_sensors(model(
+        v.sensors
+            .into_iter()
+            .map(|(label, value, tint, lost)| SensorRow { label: label.into(), value: value.into(), tint, lost }),
+    ));
+    ui.set_outputs(model(v.outputs.into_iter().map(|(label, fraction, pct, rpm)| OutputRow {
+        label: label.into(),
+        fraction,
+        pct: pct.into(),
+        rpm: rpm.into(),
+    })));
+    ui.set_lines(model(v.lines.into_iter().map(|(tint, commands)| ChartLine { tint, commands: commands.into() })));
+    ui.set_y_max(v.axis.0.into());
+    ui.set_y_mid(v.axis.1.into());
+    ui.set_y_min(v.axis.2.into());
+    ui.set_boosting(v.boost_left.is_some());
+    ui.set_boost_text(match v.boost_left {
+        Some(left) => format!("Parar boost · {}", mmss(left)).into(),
+        None => "Boost 10 min".into(),
+    });
+    ui.set_state_text(v.state.0.into());
+    ui.set_state_color(v.state.1);
+}
+
+/// One SVG path per sensor in a 1000 × 100 box, newest sample at the right
+/// edge; shared y range rounded to 5 °C (at least 10 °C tall).
+fn chart(h: &History) -> (Vec<(Color, String)>, (String, String, String)) {
+    let all: Vec<f32> = h.series.iter().flat_map(|s| s.celsius.iter().flatten().copied()).collect();
+    if all.is_empty() {
+        return (Vec::new(), (String::new(), String::new(), String::new()));
+    }
+    let min = all.iter().copied().fold(f32::INFINITY, f32::min);
+    let max = all.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut lo = (min / 5.0).floor() * 5.0;
+    let mut hi = (max / 5.0).ceil() * 5.0;
+    if hi - lo < 10.0 {
+        let mid = ((lo + hi) / 2.0 / 5.0).round() * 5.0;
+        lo = mid - 5.0;
+        hi = mid + 5.0;
+    }
+    let step = 1000.0 / (History::LEN as f32 - 1.0);
+    let lines = h
+        .series
+        .iter()
+        .map(|s| {
+            let x0 = 1000.0 - (s.celsius.len() as f32 - 1.0) * step;
+            let mut cmd = String::new();
+            let mut pen_down = false;
+            for (i, v) in s.celsius.iter().enumerate() {
+                match v {
+                    Some(t) => {
+                        let x = x0 + i as f32 * step;
+                        let y = 100.0 - (t - lo) / (hi - lo) * 100.0;
+                        cmd.push_str(&format!("{}{x:.1} {y:.1} ", if pen_down { "L" } else { "M" }));
+                        pen_down = true;
+                    }
+                    None => pen_down = false,
+                }
+            }
+            (sensor_color(&s.name), cmd.trim_end().to_string())
+        })
+        .collect();
+    (lines, (format!("{hi:.0}°"), format!("{:.0}°", (hi + lo) / 2.0), format!("{lo:.0}°")))
+}
+
+fn sensor_label(n: &str) -> String {
+    match n {
+        "coolant" => "Líquido".into(),
+        "cpu" => "CPU".into(),
+        "gpu" => "GPU".into(),
+        other => other.into(),
+    }
+}
+
+fn sensor_color(n: &str) -> Color {
+    match n {
+        "coolant" => rgb(0x38d9f5),
+        "cpu" => rgb(0xff5c8a),
+        "gpu" => rgb(0xffb347),
+        _ => rgb(0xb8b0c6),
+    }
+}
+
+fn output_label(n: &str) -> String {
+    match n {
+        "radiator" => "Radiador".into(),
+        "front" => "Frente".into(),
+        "bottom" => "Baixo".into(),
+        "rear" => "Trás".into(),
+        "pump" => "Bomba".into(),
+        other => other.into(),
+    }
+}
+
+fn profile_label(p: &str) -> String {
+    match p {
+        "silent" => "Silent".into(),
+        "balance" => "Balance".into(),
+        "performance" => "Performance".into(),
+        other => {
+            let mut c = other.chars();
+            c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
+        }
+    }
+}
+
+fn mmss(s: u64) -> String {
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+fn rgb(hex: u32) -> Color {
+    Color::from_rgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+fn strings(items: impl Iterator<Item = String>) -> ModelRc<SharedString> {
+    model(items.map(SharedString::from))
+}
+
+fn model<T: Clone + 'static>(items: impl Iterator<Item = T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items.collect::<Vec<_>>()))
+}

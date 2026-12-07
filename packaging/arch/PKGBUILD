@@ -9,7 +9,8 @@ pkgrel=1
 pkgdesc="Lian Li fan, pump, LCD and RGB control daemon (Galahad II Vision, UNI FAN TL)"
 arch=(x86_64)
 license=(MIT)
-depends=(gcc-libs glibc libjpeg-turbo libusb systemd-libs fontconfig)
+depends=(gcc-libs glibc libjpeg-turbo libusb systemd-libs fontconfig
+         freetype2 libxkbcommon wayland libglvnd)  # the last four: kaze-app
 makedepends=(cargo git pkgconf)
 optdepends=(
   'nvidia-utils: GPU temperature sensor (nvml)'
@@ -53,7 +54,9 @@ check() {
 
 package() {
   cd kaze
-  install -Dm755 target/release/kazed target/release/kaze -t "$pkgdir/usr/bin/"
+  install -Dm755 target/release/kazed target/release/kaze target/release/kaze-app -t "$pkgdir/usr/bin/"
+  install -Dm644 packaging/desktop/kaze.desktop -t "$pkgdir/usr/share/applications/"
+  install -Dm644 packaging/desktop/kaze.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
   install -d "$pkgdir/usr/share/plasma/plasmoids"
   install -Dm755 packaging/openrgb/install-openrgb.sh "$pkgdir/usr/bin/kaze-openrgb-setup"
 

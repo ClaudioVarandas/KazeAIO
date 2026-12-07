@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kaze
+GenericName=Fan and lighting control
+Comment=Lian Li fans, pump, screens and lighting
+Exec=kaze-app
+Icon=kaze
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=fan;cooling;pump;rgb;lian li;aio;
+StartupWMClass=kaze

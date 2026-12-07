@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/kaze-core", "crates/kaze", "crates/kazed"]
+members = ["crates/kaze-core", "crates/kaze", "crates/kazed", "crates/kaze-app"]
 
 [workspace.package]
 version = "0.1.0"

@@ -31,6 +31,8 @@ DeviceAllow=char-nvidia rw
 DeviceAllow=char-nvidiactl rw
 NoNewPrivileges=yes
 ProtectSystem=strict
+# Config edits from the app (kaze-app → kazed).
+ReadWritePaths=/etc/kaze
 ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelModules=yes

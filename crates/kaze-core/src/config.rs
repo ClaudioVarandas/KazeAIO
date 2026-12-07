@@ -277,6 +277,32 @@ impl Config {
         Ok(cfg)
     }
 
+    /// Effective curves of every profile (or of the base config when there
+    /// are no profiles), for the app's curve editor.
+    pub fn curves_info(&self) -> Result<crate::ipc::CurvesInfo> {
+        let names: Vec<Option<String>> = if self.profiles.is_empty() {
+            vec![None]
+        } else {
+            self.profile_names().into_iter().map(Some).collect()
+        };
+        let mut profiles = Vec::new();
+        for name in names {
+            let cfg = self.with_profile(name.as_deref())?;
+            let curves = cfg
+                .curves
+                .iter()
+                .map(|(c, def)| crate::ipc::CurveInfo {
+                    name: c.clone(),
+                    sensor: def.sensor.clone(),
+                    points: def.points.clone(),
+                    outputs: cfg.outputs.iter().filter(|o| o.curves.contains(c)).map(|o| o.name.clone()).collect(),
+                })
+                .collect();
+            profiles.push(crate::ipc::ProfileCurves { name, curves });
+        }
+        Ok(crate::ipc::CurvesInfo { profiles })
+    }
+
     pub fn parsed_curves(&self) -> Result<BTreeMap<String, Curve>> {
         self.curves
             .iter()
@@ -414,6 +440,58 @@ impl Config {
 
 /// Starting config for this machine: Galahad II Vision + UNI FAN TL
 /// (radiator on one port, bottom pair and rear on the others).
+/// Rewrite one curve's points in config `text`, keeping comments and
+/// layout. With `profile`, the points go into `[profile.<p>.curves]`
+/// (created if missing); otherwise into `[curves.<curve>].points`. The
+/// result is parsed and validated before it is returned.
+pub fn edit_curve(text: &str, profile: Option<&str>, curve: &str, points: &[[f32; 2]]) -> Result<String> {
+    use toml_edit::{Array, DocumentMut, Item, Table, Value};
+    let mut doc: DocumentMut = text.parse().context("parsing config")?;
+    let num = |v: f32| -> Value {
+        if v.fract() == 0.0 && v.abs() < 1e6 {
+            Value::from(v as i64)
+        } else {
+            Value::from((v as f64 * 10.0).round() / 10.0)
+        }
+    };
+    let mut arr = Array::new();
+    for p in points {
+        let mut pair = Array::new();
+        pair.push(num(p[0]));
+        pair.push(num(p[1]));
+        arr.push(Value::Array(pair));
+    }
+    for (i, v) in arr.iter_mut().enumerate() {
+        v.decor_mut().set_prefix(if i == 0 { "" } else { " " });
+    }
+    if doc.get("curves").and_then(|c| c.get(curve)).is_none() {
+        bail!("no curve '{curve}' in [curves]");
+    }
+    match profile {
+        Some(p) => {
+            let profiles = doc.entry("profile").or_insert_with(|| {
+                let mut t = Table::new();
+                t.set_implicit(true);
+                Item::Table(t)
+            });
+            let profiles = profiles.as_table_mut().context("[profile] is not a table")?;
+            let prof = profiles.entry(p).or_insert_with(|| Item::Table(Table::new()));
+            let prof = prof.as_table_mut().with_context(|| format!("[profile.{p}] is not a table"))?;
+            let curves = prof.entry("curves").or_insert_with(|| Item::Table(Table::new()));
+            let curves = curves.as_table_mut().with_context(|| format!("[profile.{p}.curves] is not a table"))?;
+            curves[curve] = Item::Value(Value::Array(arr));
+        }
+        None => {
+            let c = doc["curves"][curve].as_table_mut().with_context(|| format!("[curves.{curve}] is not a table"))?;
+            c["points"] = Item::Value(Value::Array(arr));
+        }
+    }
+    let out = doc.to_string();
+    let cfg: Config = toml::from_str(&out).context("edited config does not parse")?;
+    cfg.validate()?;
+    Ok(out)
+}
+
 pub const DEFAULT_CONFIG: &str = r##"# kaze configuration
 interval_ms = 1000
 # Every output goes here when the daemon stops (Ctrl-C, systemctl stop).
@@ -552,6 +630,44 @@ case_cpu = [[45, 35], [60, 50], [70, 70], [80, 95], [85, 100]]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edit_curve_keeps_comments_and_validates() {
+        let pts = [[30.0, 25.0], [35.0, 50.5], [41.0, 100.0]];
+        // Into a profile override that already exists.
+        let out = edit_curve(DEFAULT_CONFIG, Some("silent"), "radiator", &pts).unwrap();
+        assert!(out.contains("# lianctl configuration") || out.contains("configuration"));
+        assert!(out.contains("radiator = [[30, 25], [35, 50.5], [41, 100]]"), "{out}");
+        let cfg: Config = toml::from_str(&out).unwrap();
+        assert_eq!(cfg.profiles["silent"].curves["radiator"], pts.to_vec());
+        // Into a profile with no overrides yet (balance is empty).
+        let out = edit_curve(DEFAULT_CONFIG, Some("balance"), "pump", &pts).unwrap();
+        let cfg: Config = toml::from_str(&out).unwrap();
+        assert_eq!(cfg.profiles["balance"].curves["pump"], pts.to_vec());
+        assert_eq!(out.matches("[profile.balance]").count(), 1);
+        // Base curve.
+        let out = edit_curve(DEFAULT_CONFIG, None, "case_cpu", &pts).unwrap();
+        let cfg: Config = toml::from_str(&out).unwrap();
+        assert_eq!(cfg.curves["case_cpu"].points, pts.to_vec());
+        // Refused: unknown curve, invalid points (validation runs).
+        assert!(edit_curve(DEFAULT_CONFIG, None, "nope", &pts).is_err());
+        assert!(edit_curve(DEFAULT_CONFIG, Some("silent"), "radiator", &[[30.0, 150.0]]).is_err());
+        assert!(edit_curve(DEFAULT_CONFIG, Some("silent"), "radiator", &[[30.0, 10.0], [30.0, 20.0]]).is_err());
+    }
+
+    #[test]
+    fn curves_info_lists_effective_curves() {
+        let cfg: Config = toml::from_str(DEFAULT_CONFIG).unwrap();
+        let info = cfg.curves_info().unwrap();
+        assert_eq!(info.profiles.len(), 3);
+        let silent = info.profiles.iter().find(|p| p.name.as_deref() == Some("silent")).unwrap();
+        let rad = silent.curves.iter().find(|c| c.name == "radiator").unwrap();
+        assert_eq!(rad.points, cfg.profiles["silent"].curves["radiator"]);
+        assert_eq!(rad.sensor, "coolant");
+        assert_eq!(rad.outputs, ["radiator"]);
+        let cpu = silent.curves.iter().find(|c| c.name == "case_cpu").unwrap();
+        assert_eq!(cpu.outputs, ["front", "bottom", "rear"]);
+    }
 
     #[test]
     fn profiles_swap_curve_points() {

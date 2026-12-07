@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use kaze_core::ipc::{History, Request, Response, Status};
+use kaze_core::ipc::{CurvesInfo, History, Request, Response, Status};
 use tracing::{debug, info, warn};
 
 /// Work for the control loop; the reply carries Ok(message) or Err(message).
@@ -21,6 +21,8 @@ pub enum Command {
     Reload(Reply),
     Profile(String, Reply),
     Boost(u64, Reply),
+    Curves(Sender<Result<CurvesInfo, String>>),
+    SetCurve { profile: Option<String>, curve: String, points: Vec<[f32; 2]>, reply: Reply },
 }
 
 /// Removes the socket file when dropped (normal daemon exit).
@@ -84,6 +86,21 @@ fn handle(
         Ok(Request::Reload) => ask(commands, Command::Reload),
         Ok(Request::Profile { name }) => ask(commands, |tx| Command::Profile(name, tx)),
         Ok(Request::Boost { seconds }) => ask(commands, |tx| Command::Boost(seconds, tx)),
+        Ok(Request::SetCurve { profile, curve, points }) => {
+            ask(commands, |reply| Command::SetCurve { profile, curve, points, reply })
+        }
+        Ok(Request::Curves) => {
+            let (tx, rx) = mpsc::channel();
+            if commands.send(Command::Curves(tx)).is_err() {
+                Response::Error { message: "control loop is not running".into() }
+            } else {
+                match rx.recv_timeout(Duration::from_secs(8)) {
+                    Ok(Ok(info)) => Response::Curves(info),
+                    Ok(Err(message)) => Response::Error { message },
+                    Err(_) => Response::Error { message: "daemon did not answer in time".into() },
+                }
+            }
+        }
     };
     let mut out = serde_json::to_string(&resp)?;
     out.push('\n');

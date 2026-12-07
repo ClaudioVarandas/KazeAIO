@@ -1,3 +1,5 @@
 # Screen images: group kaze may add files (kaze images add).
 d /var/lib/kaze         0770 kaze kaze -
 d /var/lib/kaze/images  2775 kaze kaze -
+# The app saves edits through kazed (atomic replace + config.toml.bak).
+z /etc/kaze             0775 root kaze -

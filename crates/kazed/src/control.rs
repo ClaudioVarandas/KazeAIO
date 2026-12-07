@@ -536,6 +536,61 @@ impl Controller {
         Ok(format!("boost for {}", fmt_secs(seconds)))
     }
 
+    /// Write one curve into the config file (comments kept, previous file
+    /// saved as `.bak`, atomic replace) and apply it.
+    fn set_curve(&mut self, profile: Option<&str>, curve: &str, points: &[[f32; 2]]) -> Result<String> {
+        if let Some(p) = profile {
+            anyhow::ensure!(self.base_cfg.profiles.contains_key(p), "no profile '{p}'");
+        }
+        let path_buf = std::path::PathBuf::from(&self.config_path);
+        let path = path_buf.as_path();
+        let old = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let new = kaze_core::config::edit_curve(&old, profile, curve, points)?;
+        let dir = path.parent().unwrap_or(std::path::Path::new("."));
+        let name = path.file_name().context("config path has no file name")?.to_string_lossy().into_owned();
+        let writable = |e: std::io::Error| {
+            anyhow::anyhow!(
+                "cannot write in {}: {e} (the package's tmpfiles rule makes it group-writable by kaze; \
+                 run 'sudo systemd-tmpfiles --create' after updating)",
+                dir.display()
+            )
+        };
+        std::fs::write(dir.join(format!("{name}.bak")), &old).map_err(writable)?;
+        let tmp = dir.join(format!(".{name}.tmp"));
+        {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o664)
+                .open(&tmp)
+                .map_err(writable)?;
+            f.write_all(new.as_bytes())?;
+            f.sync_all()?;
+        }
+        std::fs::rename(&tmp, path).map_err(writable)?;
+        // Only curve points changed: apply them in place (no device, port,
+        // screen or RGB changes, so no full reload). Undo the file on error.
+        let applied = (|| -> Result<()> {
+            let base: Config = toml::from_str(&new)?;
+            let cfg = base.with_profile(self.profile.as_deref())?;
+            self.apply_config(&cfg)?;
+            self.base_cfg = base;
+            Ok(())
+        })();
+        if let Err(e) = applied {
+            let _ = std::fs::write(path, &old);
+            return Err(e.context("applying the new curve (config file restored)"));
+        }
+        self.last_log = None;
+        self.publish();
+        let what = format!("curve {curve}{}", profile.map(|p| format!(" ({p})")).unwrap_or_default());
+        info!("{what} saved");
+        Ok(format!("{what} saved"))
+    }
+
     fn reload(&mut self) -> Result<String> {
         let base = Config::load(std::path::Path::new(&self.config_path))?;
         let profile = base.pick_profile(self.profile.as_deref());
@@ -626,6 +681,13 @@ impl Controller {
                         }
                         Command::Boost(secs, reply) => {
                             let _ = reply.send(self.boost(secs).map_err(|e| format!("{e:#}")));
+                        }
+                        Command::Curves(reply) => {
+                            let _ = reply.send(self.base_cfg.curves_info().map_err(|e| format!("{e:#}")));
+                        }
+                        Command::SetCurve { profile, curve, points, reply } => {
+                            let r = self.set_curve(profile.as_deref(), &curve, &points);
+                            let _ = reply.send(r.map_err(|e| format!("{e:#}")));
                         }
                     }
                 }

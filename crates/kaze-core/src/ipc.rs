@@ -62,6 +62,11 @@ pub enum Request {
     Boost { seconds: u64 },
     /// Recent sensor history (for charts).
     History,
+    /// Every profile's effective curves.
+    Curves,
+    /// Save a curve's points to the config file and apply it. With a
+    /// profile, it goes into that profile's overrides.
+    SetCurve { profile: Option<String>, curve: String, points: Vec<[f32; 2]> },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,6 +74,7 @@ pub enum Request {
 pub enum Response {
     Status(Status),
     History(History),
+    Curves(CurvesInfo),
     Ok { message: String },
     Error { message: String },
 }
@@ -98,6 +104,28 @@ pub struct Status {
     /// Seconds of boost left.
     #[serde(default)]
     pub boost_left_s: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CurvesInfo {
+    /// One entry per profile; a single entry with `name: None` when the
+    /// config defines no profiles.
+    pub profiles: Vec<ProfileCurves>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProfileCurves {
+    pub name: Option<String>,
+    pub curves: Vec<CurveInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CurveInfo {
+    pub name: String,
+    pub sensor: String,
+    pub points: Vec<[f32; 2]>,
+    /// Outputs this curve feeds.
+    pub outputs: Vec<String>,
 }
 
 /// Smoothed sensor values, oldest first, one sample every `step_s`.

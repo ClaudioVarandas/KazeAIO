@@ -3128,6 +3128,7 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+ "toml_edit",
  "tracing",
  "turbojpeg",
 ]
@@ -3145,6 +3146,7 @@ dependencies = [
  "nvml-wrapper",
  "serde",
  "serde_json",
+ "toml",
  "tracing",
  "tracing-subscriber",
 ]

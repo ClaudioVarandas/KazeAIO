@@ -725,6 +725,18 @@ impl Controller {
                         Command::Screens(reply) => {
                             let _ = reply.send(Ok(self.base_cfg.screens.clone()));
                         }
+                        Command::IdentifyScreens(secs, reply) => {
+                            let r = match &self.screen_cmds {
+                                None => Err("screens are not running (dry run?)".to_string()),
+                                Some(tx) => {
+                                    let secs = secs.clamp(3, 120);
+                                    tx.send(ScreenCmd::Identify(Duration::from_secs(secs)))
+                                        .map(|()| format!("identifying fan screens for {secs} s"))
+                                        .map_err(|_| "screens thread is not running".to_string())
+                                }
+                            };
+                            let _ = reply.send(r);
+                        }
                         Command::SetScreen(screen, reply) => {
                             let _ = reply.send(self.set_screen(&screen).map_err(|e| format!("{e:#}")));
                         }

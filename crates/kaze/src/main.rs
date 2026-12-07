@@ -245,6 +245,17 @@ fn print_device(dev: &core::Device, ready: bool, t: &core::Telemetry) {
 }
 
 fn identify(save: Option<std::path::PathBuf>) -> Result<()> {
+    // kazed owns the screens while it runs: ask it, instead of fighting it.
+    if save.is_none() {
+        match core::ipc::request(&core::ipc::Request::IdentifyScreens { seconds: 30 }) {
+            Ok(core::ipc::Response::Ok { message }) => {
+                println!("✓ {message}: each screen shows \"port-fan\" on its port's colour");
+                return Ok(());
+            }
+            Ok(core::ipc::Response::Error { message }) => anyhow::bail!("{message}"),
+            _ => {} // no daemon: drive the screens directly
+        }
+    }
     let font = core::render::load_font()?;
     let mut devices = core::discover()?;
     core::identify_fan_lcds(&mut devices);

@@ -25,6 +25,7 @@ pub enum Command {
     SetCurve { profile: Option<String>, curve: String, points: Vec<[f32; 2]>, reply: Reply },
     Screens(Sender<Result<Vec<kaze_core::config::ScreenCfg>, String>>),
     SetScreen(kaze_core::config::ScreenCfg, Reply),
+    IdentifyScreens(u64, Reply),
 }
 
 /// Removes the socket file when dropped (normal daemon exit).
@@ -91,6 +92,7 @@ fn handle(
         Ok(Request::SetCurve { profile, curve, points }) => {
             ask(commands, |reply| Command::SetCurve { profile, curve, points, reply })
         }
+        Ok(Request::IdentifyScreens { seconds }) => ask(commands, |tx| Command::IdentifyScreens(seconds, tx)),
         Ok(Request::SetScreen { screen }) => ask(commands, |reply| Command::SetScreen(screen, reply)),
         Ok(Request::Screens) => match fetch(commands, Command::Screens) {
             Ok(screens) => Response::Screens { screens },

@@ -34,6 +34,8 @@ pub enum AioMsg {
 
 pub enum ScreenCmd {
     Config(Vec<ScreenCfg>),
+    /// Identification cards on the fan screens for a while.
+    Identify(Duration),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -74,13 +76,22 @@ pub fn spawn(
             fans: BTreeMap::new(),
             fans_tried: None,
             jobs: Vec::new(),
+            identify: None,
         };
         s.rebuild();
         while !stop.load(Ordering::Relaxed) {
-            while let Ok(ScreenCmd::Config(cfg)) = cmds.try_recv() {
-                info!("screens: config reloaded ({} entries)", cfg.len());
-                s.cfg = cfg;
-                s.rebuild();
+            while let Ok(cmd) = cmds.try_recv() {
+                match cmd {
+                    ScreenCmd::Config(cfg) => {
+                        info!("screens: config reloaded ({} entries)", cfg.len());
+                        s.cfg = cfg;
+                        s.rebuild();
+                    }
+                    ScreenCmd::Identify(d) => {
+                        info!("screens: identifying fan screens for {} s", d.as_secs());
+                        s.identify = Some((Instant::now() + d, false));
+                    }
+                }
             }
             s.tick();
             for _ in 0..10 {
@@ -103,9 +114,43 @@ struct Screens {
     fans: BTreeMap<(u8, u8), Device>,
     fans_tried: Option<Instant>,
     jobs: Vec<Job>,
+    /// Identification running until, and whether its cards were sent.
+    identify: Option<(Instant, bool)>,
 }
 
 impl Screens {
+    /// Returns true while identification owns the fan screens.
+    fn identifying(&mut self) -> bool {
+        let Some((until, shown)) = self.identify else { return false };
+        if Instant::now() >= until {
+            self.identify = None;
+            for j in &mut self.jobs {
+                j.sent = None; // put the images back right away
+            }
+            return false;
+        }
+        if !shown {
+            if self.fans.is_empty() {
+                self.open_fans();
+            }
+            if let Some(font) = &self.font {
+                for (&(port, fan), dev) in &mut self.fans {
+                    let size = dev.lcd_size().unwrap_or((400, 400));
+                    match render::identify_card(size, font, port, fan) {
+                        Ok(jpeg) => {
+                            if let Err(e) = dev.show_jpeg(&jpeg) {
+                                warn!("screens: identify port {port} fan {fan}: {e:#}");
+                            }
+                        }
+                        Err(e) => warn!("screens: identify card: {e:#}"),
+                    }
+                }
+            }
+            self.identify = Some((until, true));
+        }
+        true
+    }
+
     fn wants_fans(&self) -> bool {
         self.cfg.iter().any(|c| !matches!(c.target, ScreenTarget::AioLcd))
     }
@@ -189,6 +234,9 @@ impl Screens {
     }
 
     fn tick(&mut self) {
+        if self.identifying() {
+            return;
+        }
         if self.wants_fans()
             && self.fans.is_empty()
             && self.fans_tried.is_none_or(|t| t.elapsed() >= FAN_RETRY)

@@ -40,6 +40,6 @@ if [ "$OPENRGB_WAS_ENABLED" = yes ]; then
     systemctl enable --now kaze-openrgb.service
 fi
 echo
-echo "Done: $(pacman -Q kaze). The AIO needs ~15 s to re-init."
+echo "Done: $(pacman -Q kaze-cooling). The AIO needs ~15 s to re-init."
 echo "  kaze status"
 echo "Updates from now on: commit, then cd packaging/arch && makepkg -f (--nodeps if cargo comes from rustup) && sudo pacman -U kaze-cooling-*.pkg.tar.zst"

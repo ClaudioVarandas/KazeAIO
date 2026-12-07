@@ -181,31 +181,6 @@ PlasmoidItem {
         Layout.maximumHeight: implicitHeight
         spacing: Kirigami.Units.largeSpacing
 
-        // Header
-        RowLayout {
-            Layout.fillWidth: true
-            FanGlyph {
-                Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
-                Layout.preferredHeight: Layout.preferredWidth
-                color: root.online ? root.accent : Kirigami.Theme.disabledTextColor
-            }
-            Kirigami.Heading {
-                text: "lianctl"
-                level: 4
-                Layout.fillWidth: true
-            }
-            Rectangle {
-                Layout.preferredWidth: Kirigami.Units.smallSpacing * 2
-                Layout.preferredHeight: Layout.preferredWidth
-                radius: width / 2
-                color: root.stateColor
-            }
-            PC3.Label {
-                text: root.stateText
-                opacity: 0.8
-            }
-        }
-
         // Daemon down
         ColumnLayout {
             visible: !root.online
@@ -313,16 +288,26 @@ PlasmoidItem {
             text: root.lastError
         }
 
-        // Actions
+        // Actions + state
         RowLayout {
-            visible: root.online
             Layout.fillWidth: true
             PC3.ToolButton {
+                visible: root.online
                 icon.name: root.boosting ? "media-playback-stop" : "speedometer"
                 text: root.boosting ? "Parar boost · " + root.mmss(root.st.boost_left_s) : "Boost 10 min"
                 onClicked: root.run(root.boosting ? "boost off" : "boost 10m")
             }
             Item { Layout.fillWidth: true }
+            Rectangle {
+                Layout.preferredWidth: Kirigami.Units.smallSpacing * 2
+                Layout.preferredHeight: Layout.preferredWidth
+                radius: width / 2
+                color: root.stateColor
+            }
+            PC3.Label {
+                text: root.stateText
+                opacity: 0.8
+            }
             PC3.ToolButton {
                 visible: root.appAvailable
                 icon.name: "window-new"
@@ -427,6 +412,8 @@ PlasmoidItem {
         onPaint: {
             const ctx = getContext("2d");
             ctx.reset();
+            ctx.fillStyle = root.alpha(Kirigami.Theme.textColor, 0.05);
+            ctx.fillRect(0, 0, width, height);
             const v = (values || []).filter(x => x !== null && x !== undefined);
             if (v.length < 2) return;
             let lo = Math.min(...v), hi = Math.max(...v);

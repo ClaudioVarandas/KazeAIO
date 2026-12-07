@@ -12,7 +12,10 @@ use slint::{Color, ModelRc, SharedString, VecModel, Weak};
 const PROFILE_ORDER: [&str; 3] = ["silent", "balance", "performance"];
 
 fn main() -> anyhow::Result<()> {
-    // Wayland app id = desktop file name, so the window gets the Kaze icon.
+    // Pick the backend first: the Wayland app id (= desktop file name, so the
+    // window gets the Kaze icon) can only be set on an initialised platform,
+    // and must be set before the window exists.
+    slint::BackendSelector::new().select()?;
     slint::set_xdg_app_id("kaze")?;
     let ui = AppWindow::new()?;
 

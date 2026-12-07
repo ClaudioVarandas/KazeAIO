@@ -90,7 +90,8 @@ fn run(args: Args) -> Result<()> {
     }));
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let socket = args.socket.clone().unwrap_or_else(kaze_core::ipc::socket_path);
-    let _socket = ipc::serve(&socket, Arc::clone(&status), cmd_tx)?;
+    let history = Arc::new(Mutex::new(kaze_core::ipc::History::default()));
+    let _socket = ipc::serve(&socket, Arc::clone(&status), Arc::clone(&history), cmd_tx)?;
     let status_for_screens = Arc::clone(&status);
 
     let dry_run = args.dry_run || args.offline;
@@ -109,6 +110,7 @@ fn run(args: Args) -> Result<()> {
         .unwrap_or_default()
         .join(if std::env::var_os("STATE_DIRECTORY").is_some() { "state.json" } else { "kaze-state.json" });
     let mut ctl = Controller::new(&cfg, hw, dry_run, config_path, state_path, status)?;
+    ctl.attach_history(history);
     ctl.start()?;
     // Always started (idle without screens) so `reload` can add some later.
     if !dry_run {

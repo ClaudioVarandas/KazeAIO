@@ -271,6 +271,7 @@ fn status(json: bool) -> Result<()> {
         Response::Status(s) => s,
         Response::Error { message } => anyhow::bail!("{message}"),
         Response::Ok { message } => anyhow::bail!("unexpected reply: {message}"),
+        Response::History(_) => anyhow::bail!("unexpected reply"),
     };
     if json {
         println!("{}", serde_json::to_string_pretty(&st)?);
@@ -347,7 +348,7 @@ fn send(req: &core::ipc::Request) -> Result<()> {
             Ok(())
         }
         Response::Error { message } => anyhow::bail!("{message}"),
-        Response::Status(_) => anyhow::bail!("unexpected reply"),
+        Response::Status(_) | Response::History(_) => anyhow::bail!("unexpected reply"),
     }
 }
 

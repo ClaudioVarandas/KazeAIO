@@ -60,12 +60,15 @@ pub enum Request {
     Profile { name: String },
     /// Every output to 100% for `seconds`, then back to the profile. 0 cancels.
     Boost { seconds: u64 },
+    /// Recent sensor history (for charts).
+    History,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
     Status(Status),
+    History(History),
     Ok { message: String },
     Error { message: String },
 }
@@ -95,6 +98,51 @@ pub struct Status {
     /// Seconds of boost left.
     #[serde(default)]
     pub boost_left_s: Option<u64>,
+}
+
+/// Smoothed sensor values, oldest first, one sample every `step_s`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct History {
+    pub step_s: u32,
+    pub series: Vec<Series>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Series {
+    pub name: String,
+    pub celsius: Vec<Option<f32>>,
+}
+
+impl History {
+    pub const STEP_S: u32 = 5;
+    /// 30 minutes.
+    pub const LEN: usize = 360;
+
+    /// Append one sample per sensor; sensors new to the history are
+    /// back-filled with gaps so every series has the same length.
+    pub fn push(&mut self, samples: &[(String, Option<f32>)]) {
+        self.step_s = Self::STEP_S;
+        let len = self.series.first().map_or(0, |s| s.celsius.len());
+        for (name, v) in samples {
+            let idx = match self.series.iter().position(|s| &s.name == name) {
+                Some(i) => i,
+                None => {
+                    self.series.push(Series { name: name.clone(), celsius: vec![None; len] });
+                    self.series.len() - 1
+                }
+            };
+            self.series[idx].celsius.push(*v);
+        }
+        // Sensors that went away get a gap too.
+        for s in &mut self.series {
+            if s.celsius.len() == len {
+                s.celsius.push(None);
+            }
+            if s.celsius.len() > Self::LEN {
+                s.celsius.drain(..s.celsius.len() - Self::LEN);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -168,5 +216,23 @@ mod tests {
         assert!(s.starts_with(r#"{"type":"status","#));
         let back: Response = serde_json::from_str(&s).unwrap();
         assert!(matches!(back, Response::Status(_)));
+    }
+
+    #[test]
+    fn history_keeps_series_aligned_and_bounded() {
+        let mut h = History::default();
+        h.push(&[("cpu".into(), Some(40.0))]);
+        h.push(&[("cpu".into(), Some(41.0)), ("gpu".into(), Some(30.0))]);
+        h.push(&[("gpu".into(), Some(31.0))]);
+        let cpu = &h.series[0].celsius;
+        let gpu = &h.series[1].celsius;
+        assert_eq!(cpu, &[Some(40.0), Some(41.0), None]);
+        assert_eq!(gpu, &[None, Some(30.0), Some(31.0)]);
+        for i in 0..History::LEN + 10 {
+            h.push(&[("cpu".into(), Some(i as f32)), ("gpu".into(), None)]);
+        }
+        assert!(h.series.iter().all(|s| s.celsius.len() == History::LEN));
+        assert_eq!(h.series[0].celsius.last(), Some(&Some((History::LEN + 9) as f32)));
+        assert_eq!(h.step_s, 5);
     }
 }

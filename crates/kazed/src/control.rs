@@ -201,6 +201,9 @@ pub struct Controller {
     boost_until: Option<Instant>,
     /// Remembers the picked profile across restarts.
     state_path: std::path::PathBuf,
+    /// Sensor history served to the tray/app.
+    history: Option<Arc<Mutex<kaze_core::ipc::History>>>,
+    last_history: Option<Instant>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -253,6 +256,8 @@ impl Controller {
             profile,
             boost_until: None,
             state_path,
+            history: None,
+            last_history: None,
         };
         c.apply_config(cfg)?;
         Ok(c)
@@ -450,6 +455,22 @@ impl Controller {
             }
             delay = (delay * 2).min(Duration::from_secs(15));
         }
+    }
+
+    pub fn attach_history(&mut self, history: Arc<Mutex<kaze_core::ipc::History>>) {
+        self.history = Some(history);
+    }
+
+    fn record_history(&mut self) {
+        let step = Duration::from_secs(kaze_core::ipc::History::STEP_S.into());
+        let Some(h) = &self.history else { return };
+        if self.last_history.is_some_and(|t| t.elapsed() < step) {
+            return;
+        }
+        self.last_history = Some(Instant::now());
+        let samples: Vec<(String, Option<f32>)> =
+            self.sensors.iter().map(|(n, s)| (n.clone(), s.value)).collect();
+        h.lock().unwrap().push(&samples);
     }
 
     /// Connect the screens thread (not used in dry-run).
@@ -699,6 +720,7 @@ impl Controller {
         }
 
         self.log_line(verifying);
+        self.record_history();
         self.publish();
     }
 

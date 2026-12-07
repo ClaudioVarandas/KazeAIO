@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use kaze_core::ipc::{Request, Response, Status};
+use kaze_core::ipc::{History, Request, Response, Status};
 use tracing::{debug, info, warn};
 
 /// Work for the control loop; the reply carries Ok(message) or Err(message).
@@ -35,6 +35,7 @@ impl Drop for SocketGuard {
 pub fn serve(
     path: &Path,
     status: Arc<Mutex<Status>>,
+    history: Arc<Mutex<History>>,
     commands: Sender<Command>,
 ) -> Result<SocketGuard> {
     if path.exists() {
@@ -54,7 +55,7 @@ pub fn serve(
         for conn in listener.incoming() {
             match conn {
                 Ok(stream) => {
-                    if let Err(e) = handle(stream, &status, &commands) {
+                    if let Err(e) = handle(stream, &status, &history, &commands) {
                         debug!("ipc client: {e:#}");
                     }
                 }
@@ -68,6 +69,7 @@ pub fn serve(
 fn handle(
     stream: UnixStream,
     status: &Mutex<Status>,
+    history: &Mutex<History>,
     commands: &Sender<Command>,
 ) -> Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
@@ -78,6 +80,7 @@ fn handle(
     let resp = match serde_json::from_str::<Request>(&line) {
         Err(e) => Response::Error { message: format!("bad request: {e}") },
         Ok(Request::Status) => Response::Status(status.lock().unwrap().clone()),
+        Ok(Request::History) => Response::History(history.lock().unwrap().clone()),
         Ok(Request::Reload) => ask(commands, Command::Reload),
         Ok(Request::Profile { name }) => ask(commands, |tx| Command::Profile(name, tx)),
         Ok(Request::Boost { seconds }) => ask(commands, |tx| Command::Boost(seconds, tx)),

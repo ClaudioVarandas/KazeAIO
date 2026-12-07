@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 use ab_glyph::FontVec;
 use anyhow::Result;
 use image::RgbImage;
-use lianctl_core::config::{ScreenCfg, ScreenTarget};
-use lianctl_core::ipc::Status;
-use lianctl_core::{render, Device, Kind};
+use kaze_core::config::{ScreenCfg, ScreenTarget};
+use kaze_core::ipc::Status;
+use kaze_core::{render, Device, Kind};
 use tracing::{debug, info, warn};
 
 /// AIO screen side; its device lives in the control thread.
@@ -113,14 +113,14 @@ impl Screens {
     fn open_fans(&mut self) {
         self.fans_tried = Some(Instant::now());
         self.fans.clear();
-        let mut found = match lianctl_core::discover() {
+        let mut found = match kaze_core::discover() {
             Ok(d) => d,
             Err(e) => return warn!("screens: discovery failed: {e:#}"),
         };
-        lianctl_core::identify_fan_lcds(&mut found);
+        kaze_core::identify_fan_lcds(&mut found);
         for info in found.into_iter().filter(|d| d.kind == Kind::FanLcd) {
             let Some((port, index)) = info.chain_slot else { continue };
-            match lianctl_core::open(info) {
+            match kaze_core::open(info) {
                 Ok(dev) => {
                     self.fans.insert((port, index + 1), dev);
                 }

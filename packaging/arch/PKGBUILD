@@ -1,7 +1,7 @@
-# Local package of lianctl, built from the committed HEAD of this checkout.
+# Local package of kaze, built from the committed HEAD of this checkout.
 #   cd packaging/arch && makepkg -f
 # First install over a script install: sudo ./migrate-from-script.sh
-pkgname=lianctl
+pkgname=kaze
 pkgver=0.1.0.r27.g2c899f7
 pkgrel=1
 pkgdesc="Lian Li fan, pump, LCD and RGB control daemon (Galahad II Vision, UNI FAN TL)"
@@ -11,58 +11,62 @@ depends=(gcc-libs glibc libjpeg-turbo libusb systemd-libs fontconfig)
 makedepends=(cargo git pkgconf)
 optdepends=(
   'nvidia-utils: GPU temperature sensor (nvml)'
-  'openrgb: motherboard and RAM lighting via lianctl-openrgb.service'
+  'openrgb: motherboard and RAM lighting via kaze-openrgb.service'
   'ttf-font: text for the screen HUD'
 )
 backup=()
 # makepkg LTO turns the C parts (hidapi) into GCC bitcode that rust-lld cannot link.
 options=(!lto)
-install=lianctl.install
-source=("lianctl::git+file://${startdir%/packaging/arch}"
-        lianctl.tmpfiles)
+install=kaze.install
+source=("kaze::git+file://${startdir%/packaging/arch}"
+        kaze.tmpfiles)
 sha256sums=(SKIP SKIP)
 
 pkgver() {
-  cd lianctl
+  cd kaze
   printf '%s.r%s.g%s' \
     "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" \
     "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 prepare() {
-  cd lianctl
+  cd kaze
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd lianctl
+  cd kaze
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
   cargo build --frozen --release
 }
 
 check() {
-  cd lianctl
+  cd kaze
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
   cargo test --frozen --release
 }
 
 package() {
-  cd lianctl
-  install -Dm755 target/release/lianctld target/release/lianctl -t "$pkgdir/usr/bin/"
-  install -Dm755 packaging/openrgb/install-openrgb.sh "$pkgdir/usr/bin/lianctl-openrgb-setup"
+  cd kaze
+  install -Dm755 target/release/kazed target/release/kaze -t "$pkgdir/usr/bin/"
+  install -d "$pkgdir/usr/share/plasma/plasmoids"
+  install -Dm755 packaging/openrgb/install-openrgb.sh "$pkgdir/usr/bin/kaze-openrgb-setup"
 
-  sed 's|/usr/local/bin/|/usr/bin/|g' packaging/system/lianctld.service |
-    install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system/lianctld.service"
-  install -Dm644 packaging/openrgb/lianctl-openrgb.service -t "$pkgdir/usr/lib/systemd/system/"
-  install -Dm644 packaging/system/lianctl.sysusers "$pkgdir/usr/lib/sysusers.d/lianctl.conf"
-  install -Dm644 "$srcdir/lianctl.tmpfiles" "$pkgdir/usr/lib/tmpfiles.d/lianctl.conf"
-  install -Dm644 packaging/udev/60-lianctl.rules -t "$pkgdir/usr/lib/udev/rules.d/"
+  sed 's|/usr/local/bin/|/usr/bin/|g' packaging/system/kazed.service |
+    install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system/kazed.service"
+  install -Dm644 packaging/openrgb/kaze-openrgb.service -t "$pkgdir/usr/lib/systemd/system/"
+  install -Dm644 packaging/system/kaze.sysusers "$pkgdir/usr/lib/sysusers.d/kaze.conf"
+  install -Dm644 "$srcdir/kaze.tmpfiles" "$pkgdir/usr/lib/tmpfiles.d/kaze.conf"
+  install -Dm644 packaging/udev/60-kaze.rules -t "$pkgdir/usr/lib/udev/rules.d/"
 
-  # Example config; copied to /etc/lianctl/config.toml on first install only
+  # Example config; copied to /etc/kaze/config.toml on first install only
   # (not owned by the package, so pacman never touches your config).
-  target/release/lianctld --print-default-config |
-    install -Dm644 /dev/stdin "$pkgdir/usr/share/lianctl/config.toml"
-  install -Dm644 README.md -t "$pkgdir/usr/share/doc/lianctl/"
-  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/lianctl/"
+  target/release/kazed --print-default-config |
+    install -Dm644 /dev/stdin "$pkgdir/usr/share/kaze/config.toml"
+  # Plasma tray widget (add it in the system tray settings: Entries → kaze).
+  cp -r plasmoid/org.kaze.tray "$pkgdir/usr/share/plasma/plasmoids/"
+  chmod -R u=rwX,go=rX "$pkgdir/usr/share/plasma/plasmoids/org.kaze.tray"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/kaze/"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/kaze/"
 }

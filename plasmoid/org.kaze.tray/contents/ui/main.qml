@@ -1,5 +1,5 @@
-// lianctl tray: profile switch, temperatures and fan speeds.
-// Talks to lianctld through the `lianctl` CLI (status --json, profile, boost).
+// kaze tray: profile switch, temperatures and fan speeds.
+// Talks to kazed through the `kaze` CLI (status --json, profile, boost).
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Shapes
@@ -89,7 +89,7 @@ PlasmoidItem {
             s = JSON.parse(data.stdout);
         } catch (e) {
             online = false;
-            offlineReason = "resposta inválida do lianctl";
+            offlineReason = "resposta inválida do kaze";
             return;
         }
         st = s;
@@ -106,7 +106,7 @@ PlasmoidItem {
     }
 
     function run(args) {
-        runner.connectSource("lianctl " + args);
+        runner.connectSource("kaze " + args);
     }
     function setProfile(p) {
         if (p === profile) return;
@@ -121,7 +121,7 @@ PlasmoidItem {
     P5Support.DataSource {
         id: poll
         engine: "executable"
-        connectedSources: ["lianctl status --json"]
+        connectedSources: ["kaze status --json"]
         interval: root.pollMs
         onNewData: (source, data) => root.onStatus(data)
     }
@@ -145,12 +145,12 @@ PlasmoidItem {
         }
     }
 
-    Component.onCompleted: runner.connectSource("command -v lianctl-app")
+    Component.onCompleted: runner.connectSource("command -v kaze-app")
 
     // ── panel / tray ───────────────────────────────────────────────────
     Plasmoid.status: (online && lostSensors.length === 0) ? PlasmaCore.Types.ActiveStatus
                                                           : PlasmaCore.Types.NeedsAttentionStatus
-    toolTipMainText: online ? "lianctl · " + profileLabel(profile) : "lianctl"
+    toolTipMainText: online ? "kaze · " + profileLabel(profile) : "kaze"
     toolTipSubText: {
         if (!online) return "daemon parado";
         const t = st.sensors.map(s => sensorLabel(s.name) + " " + temp(s.celsius)).join(" · ");
@@ -188,10 +188,10 @@ PlasmoidItem {
             PC3.Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: root.offlineReason || "Sem resposta do lianctld."
+                text: root.offlineReason || "Sem resposta do kazed."
             }
             PC3.Label {
-                text: "systemctl status lianctld"
+                text: "systemctl status kazed"
                 font.family: "monospace"
                 opacity: 0.7
             }
@@ -313,7 +313,7 @@ PlasmoidItem {
                 icon.name: "window-new"
                 text: "Abrir app"
                 onClicked: {
-                    runner.connectSource("setsid -f lianctl-app");
+                    runner.connectSource("setsid -f kaze-app");
                     root.expanded = false;
                 }
             }

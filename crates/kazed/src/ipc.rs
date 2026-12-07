@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use lianctl_core::ipc::{Request, Response, Status};
+use kaze_core::ipc::{Request, Response, Status};
 use tracing::{debug, info, warn};
 
 /// Work for the control loop; the reply carries Ok(message) or Err(message).
@@ -39,14 +39,14 @@ pub fn serve(
 ) -> Result<SocketGuard> {
     if path.exists() {
         if UnixStream::connect(path).is_ok() {
-            bail!("another lianctld is already running ({})", path.display());
+            bail!("another kazed is already running ({})", path.display());
         }
         std::fs::remove_file(path).context("removing stale socket")?;
     }
     let listener =
         UnixListener::bind(path).with_context(|| format!("binding {}", path.display()))?;
     // 0660: owner + group. User mode sits in the 0700 XDG runtime dir; the
-    // system service's /run/lianctl is group `lianctl`, so members can query.
+    // system service's /run/kaze is group `kaze`, so members can query.
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660))?;
     info!("listening on {}", path.display());
 

@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use anyhow::{anyhow, Context, Result};
-use lianctl_core::config::SensorSource;
-use lianctl_core::Device;
+use kaze_core::config::SensorSource;
+use kaze_core::Device;
 use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 use nvml_wrapper::Nvml;
 

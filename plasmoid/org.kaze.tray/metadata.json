@@ -1,8 +1,8 @@
 {
     "KPackageStructure": "Plasma/Applet",
     "KPlugin": {
-        "Id": "org.lianctl.tray",
-        "Name": "lianctl",
+        "Id": "org.kaze.tray",
+        "Name": "kaze",
         "Description": "Lian Li fans: profile, temperatures and speeds",
         "Icon": "temperature-normal",
         "Category": "System Information",

@@ -1,9 +1,9 @@
 [Unit]
-Description=lianctl fan and pump curve daemon
-Documentation=file://%h/Projects/cv/pc-desktop/lianctl/README.md
+Description=kaze fan and pump curve daemon
+Documentation=file://%h/Projects/cv/pc-desktop/kaze/README.md
 
 [Service]
-ExecStart=%h/.cargo/bin/lianctld
+ExecStart=%h/.cargo/bin/kazed
 Restart=on-failure
 RestartSec=3
 # Leave time for on-exit speeds to be written.

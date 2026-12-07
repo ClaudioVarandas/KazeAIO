@@ -11,21 +11,21 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::Target;
 
-/// Socket of the system-wide daemon (systemd `RuntimeDirectory=lianctl`).
-pub const SYSTEM_SOCKET: &str = "/run/lianctl/lianctl.sock";
+/// Socket of the system-wide daemon (systemd `RuntimeDirectory=kaze`).
+pub const SYSTEM_SOCKET: &str = "/run/kaze/kaze.sock";
 
-/// Per-user daemon socket (the default when `lianctld` runs as a user service).
+/// Per-user daemon socket (the default when `kazed` runs as a user service).
 pub fn socket_path() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR") {
-        Some(dir) => PathBuf::from(dir).join("lianctl.sock"),
+        Some(dir) => PathBuf::from(dir).join("kaze.sock"),
         // SAFETY: getuid has no preconditions.
-        None => PathBuf::from(format!("/tmp/lianctl-{}.sock", unsafe { libc::getuid() })),
+        None => PathBuf::from(format!("/tmp/kaze-{}.sock", unsafe { libc::getuid() })),
     }
 }
 
-/// Where a client looks, in order: `$LIANCTL_SOCKET`, the user socket, the system socket.
+/// Where a client looks, in order: `$KAZE_SOCKET`, the user socket, the system socket.
 pub fn client_candidates() -> Vec<PathBuf> {
-    if let Some(p) = std::env::var_os("LIANCTL_SOCKET") {
+    if let Some(p) = std::env::var_os("KAZE_SOCKET") {
         return vec![PathBuf::from(p)];
     }
     vec![socket_path(), PathBuf::from(SYSTEM_SOCKET)]
@@ -38,16 +38,16 @@ fn connect() -> Result<UnixStream> {
             Ok(s) => return Ok(s),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => anyhow::bail!(
-                "no permission for {} — add yourself to the `lianctl` group and log in again",
+                "no permission for {} — add yourself to the `kaze` group and log in again",
                 path.display()
             ),
             Err(e) => errors.push(format!("{}: {e}", path.display())),
         }
     }
     if errors.is_empty() {
-        anyhow::bail!("lianctld is not running (no socket found)");
+        anyhow::bail!("kazed is not running (no socket found)");
     }
-    anyhow::bail!("lianctld not reachable: {}", errors.join("; "))
+    anyhow::bail!("kazed not reachable: {}", errors.join("; "))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-//! `lianctl images`: manage the screen image folder.
+//! `kaze images`: manage the screen image folder.
 //!
 //! Images are stored ready for the screens: 480×480 JPEG (the AIO's size;
 //! fan screens scale down). Originals are copied aside, never moved or
@@ -7,15 +7,15 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use lianctl_core::render::{self, Align};
+use kaze_core::render::{self, Align};
 
 /// Stored side: the largest screen (AIO, 480×480).
 const SIDE: u32 = 480;
 
 pub fn images_dir() -> PathBuf {
-    std::env::var_os("LIANCTL_IMAGES")
+    std::env::var_os("KAZE_IMAGES")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/var/lib/lianctl/images"))
+        .unwrap_or_else(|| PathBuf::from("/var/lib/kaze/images"))
 }
 
 fn originals_dir(images: &Path) -> PathBuf {
@@ -128,7 +128,7 @@ pub fn rm(names: &[String]) -> Result<()> {
         // Names only: never let a path escape the images folder.
         anyhow::ensure!(
             !name.contains('/') && !name.starts_with('.'),
-            "'{name}': give a file name from `lianctl images list`, not a path"
+            "'{name}': give a file name from `kaze images list`, not a path"
         );
         let path = dir.join(name);
         if !path.is_file() {
@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn add_list_rm_round_trip() {
-        let root = std::env::temp_dir().join(format!("lianctl-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("kaze-test-{}", std::process::id()));
         let dir = root.join("images");
         std::fs::create_dir_all(&dir).unwrap();
         let src = root.join("Wide Photo.png");
@@ -185,7 +185,7 @@ mod tests {
         assert!(originals.join("wide-photo-2.png").exists());
         assert!(src.exists(), "source must be left alone");
 
-        std::env::set_var("LIANCTL_IMAGES", &dir);
+        std::env::set_var("KAZE_IMAGES", &dir);
         rm(&["wide-photo.jpg".into()]).unwrap();
         assert!(!a.exists() && b.exists());
         assert!(!originals.join("wide-photo.png").exists());

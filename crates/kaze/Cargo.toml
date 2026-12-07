@@ -1,0 +1,16 @@
+[package]
+name = "kaze"
+description = "Lian Li cooling/RGB/LCD control for Linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+kaze-core.workspace = true
+anyhow.workspace = true
+libc.workspace = true
+image.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+tracing-subscriber.workspace = true

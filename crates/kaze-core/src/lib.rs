@@ -1,7 +1,7 @@
 //! Thin adapter over the `lian-li-linux` device core.
 //!
 //! Everything upstream (`lianli_devices`, `lianli_transport`, `lianli_shared`)
-//! stays behind this crate. The rest of lianctl only sees the types defined
+//! stays behind this crate. The rest of kaze only sees the types defined
 //! here, so an upstream API change — or vendoring the few drivers we use —
 //! touches this file and nothing else.
 
@@ -31,7 +31,7 @@ pub enum Kind {
     FanController,
     /// Per-fan LCD screen (e.g. UNI FAN TL LCD).
     FanLcd,
-    /// Supported upstream, but not a role lianctl models yet.
+    /// Supported upstream, but not a role kaze models yet.
     Other,
 }
 

@@ -27,10 +27,10 @@ pub struct Config {
     /// Hardware lighting effects. Optional; unset zones are left as they are.
     #[serde(default, rename = "rgb")]
     pub rgb: Vec<RgbCfg>,
-    /// Named curve sets (`lianctl profile <name>`). Optional.
+    /// Named curve sets (`kaze profile <name>`). Optional.
     #[serde(default, rename = "profile")]
     pub profiles: BTreeMap<String, ProfileCfg>,
-    /// Profile used until one is picked with `lianctl profile`.
+    /// Profile used until one is picked with `kaze profile`.
     #[serde(default)]
     pub default_profile: Option<String>,
 }
@@ -139,7 +139,7 @@ fn default_rotate() -> u64 {
 pub enum ScreenTarget {
     /// The AIO pump-head screen.
     AioLcd,
-    /// One fan screen, as `lianctl identify` numbers it (fan is 1-based).
+    /// One fan screen, as `kaze identify` numbers it (fan is 1-based).
     FanLcd { port: u8, fan: u8 },
     /// Every fan screen not given its own entry; each shows a different image.
     AllFanLcds,
@@ -238,7 +238,7 @@ impl Config {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
             .unwrap_or_else(|| PathBuf::from("."));
-        base.join("lianctl").join("config.toml")
+        base.join("kaze").join("config.toml")
     }
 
     pub fn load(path: &std::path::Path) -> Result<Self> {
@@ -414,11 +414,11 @@ impl Config {
 
 /// Starting config for this machine: Galahad II Vision + UNI FAN TL
 /// (radiator on one port, bottom pair and rear on the others).
-pub const DEFAULT_CONFIG: &str = r##"# lianctl configuration
+pub const DEFAULT_CONFIG: &str = r##"# kaze configuration
 interval_ms = 1000
 # Every output goes here when the daemon stops (Ctrl-C, systemctl stop).
 on_exit_percent = 70
-# Profile used until you pick one with `lianctl profile <name>` (the pick is remembered).
+# Profile used until you pick one with `kaze profile <name>` (the pick is remembered).
 default_profile = "balance"
 
 # ── Sensors ────────────────────────────────────────────────────────────
@@ -457,8 +457,8 @@ sensor = "cpu"
 points = [[50, 25], [65, 35], [75, 55], [85, 85], [90, 100]]
 
 # ── Outputs ────────────────────────────────────────────────────────────
-# TL controller ports as `lianctl probe` lists them (this hub uses 1..=3).
-# `lianctl identify` shows "port-fan" on each fan's LCD.
+# TL controller ports as `kaze probe` lists them (this hub uses 1..=3).
+# `kaze identify` shows "port-fan" on each fan's LCD.
 # The 3 radiator fans have no LCD: they hang off the AIO's own fan header.
 [[output]]
 name = "radiator"
@@ -488,26 +488,26 @@ min_percent = 40
 ramp_down = 2
 
 # ── Screens (optional) ─────────────────────────────────────────────────
-# Copy images (jpg/png/webp) into /var/lib/lianctl/images — no sudo needed
-# for members of group lianctl — then `lianctl reload`.
+# Copy images (jpg/png/webp) into /var/lib/kaze/images — no sudo needed
+# for members of group kaze — then `kaze reload`.
 #
 # [[screen]]
 # target = { kind = "aio_lcd" }
-# images = "/var/lib/lianctl/images"
+# images = "/var/lib/kaze/images"
 # rotate_s = 300
 # overlay = ["coolant", "cpu"]        # neon temperatures over the image
 #
 # [[screen]]
 # target = { kind = "all_fan_lcds" }   # each fan gets a different image
-# images = "/var/lib/lianctl/images"
+# images = "/var/lib/kaze/images"
 # rotate_s = 300
 #
-# [[screen]]                           # override one fan (see `lianctl identify`)
+# [[screen]]                           # override one fan (see `kaze identify`)
 # target = { kind = "fan_lcd", port = 2, fan = 1 }
-# images = "/var/lib/lianctl/images/neon-sign.jpg"
+# images = "/var/lib/kaze/images/neon-sign.jpg"
 
 # ── Profiles ───────────────────────────────────────────────────────────
-# `lianctl profile silent|balance|performance`. A profile replaces the points
+# `kaze profile silent|balance|performance`. A profile replaces the points
 # of the curves it lists; balance uses the curves above as written. Output
 # min/max limits (e.g. pump min 40%) still apply.
 [profile.balance]

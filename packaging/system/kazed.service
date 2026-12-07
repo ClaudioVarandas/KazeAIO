@@ -1,23 +1,23 @@
 [Unit]
-Description=lianctl fan and pump curve daemon (system)
+Description=kaze fan and pump curve daemon (system)
 Documentation=https://github.com/sgtaziz/lian-li-linux
 After=systemd-udevd.service
 # Not tied to a login: cooling is controlled from boot.
 
 [Service]
 Type=simple
-User=lianctl
-Group=lianctl
-ExecStart=/usr/local/bin/lianctld --config /etc/lianctl/config.toml --socket /run/lianctl/lianctl.sock
+User=kaze
+Group=kaze
+ExecStart=/usr/local/bin/kazed --config /etc/kaze/config.toml --socket /run/kaze/kaze.sock
 # Devices may appear after we start; failing to open them exits non-zero.
 Restart=on-failure
 RestartSec=5
 # Leave time to write the on-exit speeds.
 TimeoutStopSec=10
-RuntimeDirectory=lianctl
+RuntimeDirectory=kaze
 RuntimeDirectoryMode=0750
-# /var/lib/lianctl/images holds screen images; group lianctl may add files.
-StateDirectory=lianctl
+# /var/lib/kaze/images holds screen images; group kaze may add files.
+StateDirectory=kaze
 StateDirectoryMode=0770
 
 # Sandboxing: needs only /dev/hidraw*, /dev/bus/usb, /sys and NVML.

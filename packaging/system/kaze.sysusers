@@ -1,0 +1,3 @@
+# kaze system daemon account; members of group kaze may use `kaze status/reload`.
+g kaze -
+u kaze -:kaze "kaze fan daemon" - -

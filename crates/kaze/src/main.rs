@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use lianctl_core::{self as core, Kind};
+use kaze_core::{self as core, Kind};
 
 #[derive(Parser)]
-#[command(name = "lianctl", version, about = "Lian Li cooling/RGB/LCD control for Linux")]
+#[command(name = "kaze", version, about = "Lian Li cooling/RGB/LCD control for Linux")]
 struct Cli {
     /// Print JSON instead of a table.
     #[arg(long, global = true)]
@@ -18,7 +18,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Manage screen images (/var/lib/lianctl/images).
+    /// Manage screen images (/var/lib/kaze/images).
     Images {
         #[command(subcommand)]
         cmd: ImagesCmd,
@@ -66,7 +66,7 @@ enum ImagesCmd {
         /// Part of the photo kept by the square crop.
         #[arg(long, value_enum, default_value_t = AlignArg::Center)]
         align: AlignArg,
-        /// Don't keep a copy of the original in /var/lib/lianctl/originals.
+        /// Don't keep a copy of the original in /var/lib/kaze/originals.
         #[arg(long)]
         no_original: bool,
     },
@@ -99,7 +99,7 @@ impl From<AlignArg> for core::render::Align {
 }
 
 fn main() -> Result<()> {
-    // Die quietly on a closed pipe (`lianctl status | head`) instead of panicking.
+    // Die quietly on a closed pipe (`kaze status | head`) instead of panicking.
     // SAFETY: restoring the default disposition before any threads exist.
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     tracing_subscriber::fmt()
@@ -113,8 +113,8 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     if matches!(cli.cmd, Cmd::Probe | Cmd::Identify { .. }) && core::ipc::daemon_running() {
         anyhow::bail!(
-            "lianctld is running and owns the devices. Use `lianctl status`, or stop it first: \
-             systemctl --user stop lianctld"
+            "kazed is running and owns the devices. Use `kaze status`, or stop it first: \
+             systemctl --user stop kazed"
         );
     }
     match cli.cmd {
@@ -278,7 +278,7 @@ fn status(json: bool) -> Result<()> {
     }
     let up = st.uptime_s;
     println!(
-        "lianctld {} · {} · up {}h{:02}m · {}{}",
+        "kazed {} · {} · up {}h{:02}m · {}{}",
         st.version,
         if st.phase.is_empty() { "running" } else { &st.phase },
         up / 3600,

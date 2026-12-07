@@ -1,4 +1,4 @@
-# lianctl
+# Kaze (風)
 
 Lian Li cooling, RGB and LCD control for Linux.
 
@@ -10,11 +10,11 @@ fan curves, LCD rendering and UI, is ours.
 
 | Path | Purpose |
 |---|---|
-| `crates/lianctl-core` | Adapter: the only code that touches upstream crates |
-| `crates/lianctl` | CLI (`status`, `reload`, `images`, `preview`, `list`, `probe`, `identify`) |
-| `crates/lianctld` | Curve daemon: sensors → curves → fans/pump |
-| `packaging/udev` | Device access for group `lianctl` |
-| `packaging/systemd` | User service for `lianctld` (starts at login) |
+| `crates/kaze-core` | Adapter: the only code that touches upstream crates |
+| `crates/kaze` | CLI (`status`, `reload`, `images`, `preview`, `list`, `probe`, `identify`) |
+| `crates/kazed` | Curve daemon: sensors → curves → fans/pump |
+| `packaging/udev` | Device access for group `kaze` |
+| `packaging/systemd` | User service for `kazed` (starts at login) |
 | `packaging/system`, `packaging/install-system.sh` | Boot-time system service |
 
 ## Hardware this targets
@@ -28,8 +28,8 @@ fan curves, LCD rendering and UI, is ours.
 ## Setup
 
 ```sh
-sudo groupadd -r lianctl && sudo usermod -aG lianctl "$USER"   # log in again afterwards
-sudo install -m644 packaging/udev/60-lianctl.rules /etc/udev/rules.d/
+sudo groupadd -r kaze && sudo usermod -aG kaze "$USER"   # log in again afterwards
+sudo install -m644 packaging/udev/60-kaze.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger
 ```
 
@@ -40,22 +40,22 @@ Build dependencies on Arch: `libusb`, `libjpeg-turbo`, `systemd-libs`, `pkgconf`
 ## Usage
 
 ```sh
-cargo run -p lianctl -- list          # bus scan, opens nothing
-cargo run -p lianctl -- probe         # open devices, read firmware and telemetry
-cargo run -p lianctl -- probe --json
-cargo run -p lianctl -- identify      # show "port-fan" on every fan LCD
-RUST_LOG=debug cargo run -p lianctl -- probe
+cargo run -p kaze -- list          # bus scan, opens nothing
+cargo run -p kaze -- probe         # open devices, read firmware and telemetry
+cargo run -p kaze -- probe --json
+cargo run -p kaze -- identify      # show "port-fan" on every fan LCD
+RUST_LOG=debug cargo run -p kaze -- probe
 ```
 
 Only one program can drive the devices at a time. Stop L-Connect or the lian-li-linux daemon first.
 
-## Fan curves (`lianctld`)
+## Fan curves (`kazed`)
 
 ```sh
-cargo run -p lianctld -- --init        # writes ~/.config/lianctl/config.toml
-cargo run -p lianctld -- --dry-run     # read sensors and compute speeds, write nothing
-cargo run -p lianctld -- --offline --socket /tmp/t.sock   # same, opens no device (safe next to the daemon)
-cargo run -p lianctld                  # drive the hardware (Ctrl-C → on_exit_percent)
+cargo run -p kazed -- --init        # writes ~/.config/kaze/config.toml
+cargo run -p kazed -- --dry-run     # read sensors and compute speeds, write nothing
+cargo run -p kazed -- --offline --socket /tmp/t.sock   # same, opens no device (safe next to the daemon)
+cargo run -p kazed                  # drive the hardware (Ctrl-C → on_exit_percent)
 ```
 
 - **Sensors:** hwmon by chip and label (`k10temp`/`Tctl`), NVIDIA via NVML, AIO coolant, or
@@ -72,10 +72,10 @@ cargo run -p lianctld                  # drive the hardware (Ctrl-C → on_exit_
 Run as a user service:
 
 ```sh
-cargo install --path crates/lianctld
-install -Dm644 packaging/systemd/lianctld.service ~/.config/systemd/user/lianctld.service
-systemctl --user enable --now lianctld
-journalctl --user -u lianctld -f
+cargo install --path crates/kazed
+install -Dm644 packaging/systemd/kazed.service ~/.config/systemd/user/kazed.service
+systemctl --user enable --now kazed
+journalctl --user -u kazed -f
 ```
 
 ### Run from boot (system service)
@@ -88,41 +88,41 @@ sudo ./packaging/install-system.sh     # undo: sudo ./packaging/uninstall-system
 ```
 
 The install script:
-- installs `/usr/local/bin/lianctld` and `/usr/local/bin/lianctl`;
-- creates the unprivileged system user and group `lianctl`, and adds you to the group;
-- installs udev rules that give the devices to group `lianctl` (the daemon and you);
-- copies your `~/.config/lianctl/config.toml` to `/etc/lianctl/config.toml`;
+- installs `/usr/local/bin/kazed` and `/usr/local/bin/kaze`;
+- creates the unprivileged system user and group `kaze`, and adds you to the group;
+- installs udev rules that give the devices to group `kaze` (the daemon and you);
+- copies your `~/.config/kaze/config.toml` to `/etc/kaze/config.toml`;
 - disables the per-user service;
-- enables a sandboxed `lianctld.service`, socket `/run/lianctl/lianctl.sock`, mode 0660, group `lianctl`.
+- enables a sandboxed `kazed.service`, socket `/run/kaze/kaze.sock`, mode 0660, group `kaze`.
 
-Log in again for the group to apply. Then edit `/etc/lianctl/config.toml` with sudo and run
-`lianctl reload`. Logs: `journalctl -u lianctld -f`.
+Log in again for the group to apply. Then edit `/etc/kaze/config.toml` with sudo and run
+`kaze reload`. Logs: `journalctl -u kazed -f`.
 
 ### Profiles and boost
 
 ```sh
-lianctl profile                 # list profiles, ● marks the active one
-lianctl profile silent          # switch; remembered across restarts and reboots
-lianctl boost 10m               # every fan and the pump at 100% for 10 min (also 90s, 1h, off)
+kaze profile                 # list profiles, ● marks the active one
+kaze profile silent          # switch; remembered across restarts and reboots
+kaze boost 10m               # every fan and the pump at 100% for 10 min (also 90s, 1h, off)
 ```
 
 A profile replaces the points of the curves it lists. Curves it doesn't list stay as written in
 `[curves]`. The default config defines `silent`, `balance` (the curves as written) and
 `performance`. Speeds ramp to a new profile at the outputs' `ramp_up`/`ramp_down`, and the
 outputs' min/max limits still apply. The picked profile is stored in
-`/var/lib/lianctl/state.json`; `default_profile` is used until you pick one.
+`/var/lib/kaze/state.json`; `default_profile` is used until you pick one.
 
 ### Screens
 
 The fan LCDs and the AIO screen can show images, as a slideshow with an optional neon
 temperature HUD.
 
-1. Add images (jpg, png or webp). Members of group `lianctl` can do this without sudo:
+1. Add images (jpg, png or webp). Members of group `kaze` can do this without sudo:
    ```sh
-   lianctl images add ~/Downloads/*.jpg        # → 480×480, original copied to ../originals
-   lianctl images add photo.jpg --align top    # keep the top of the photo in the square
-   lianctl images list
-   lianctl images rm photo.jpg                 # also removes its saved original
+   kaze images add ~/Downloads/*.jpg        # → 480×480, original copied to ../originals
+   kaze images add photo.jpg --align top    # keep the top of the photo in the square
+   kaze images list
+   kaze images rm photo.jpg                 # also removes its saved original
    ```
    Your source files are never moved or deleted. Plain copies into the folder work too, but
    unprepared photos are slower to rotate.
@@ -130,19 +130,19 @@ temperature HUD.
    ```toml
    [[screen]]
    target = { kind = "aio_lcd" }
-   images = "/var/lib/lianctl/images"
+   images = "/var/lib/kaze/images"
    overlay = ["coolant", "cpu"]
 
    [[screen]]
    target = { kind = "all_fan_lcds" }    # each fan shows a different image
-   images = "/var/lib/lianctl/images"
+   images = "/var/lib/kaze/images"
    rotate_s = 300
    ```
-3. Run `lianctl reload`.
+3. Run `kaze reload`.
 
 Images are centre-cropped to a square. The fan screens are round, so the corners are not shown.
 Preview a result without touching any device:
-`lianctl preview photo.jpg --size 400 --hud "GPU=48°"`.
+`kaze preview photo.jpg --size 400 --hud "GPU=48°"`.
 
 The daemon re-sends every screen every 30 s, so a screen that resets (resume, USB) gets its
 image back.
@@ -177,7 +177,7 @@ speed = 1
 - `speed` and `brightness` go from 0 to 4. Each effect takes up to 4 colours.
 - AIO modes: `off`, `static`, `rainbow`, `rainbow_morph`, `breathing`, `runway`, `meteor`.
 - TL fans support those plus 22 more, such as `color_cycle`, `wave`, `meteor_shower` and
-  `electric_current`. The full list is in the default config (`lianctld --print-default-config`).
+  `electric_current`. The full list is in the default config (`kazed --print-default-config`).
 
 Lighting errors are only logged; they never affect fan control.
 
@@ -185,14 +185,14 @@ Lighting errors are only logged; they never affect fan control.
 
 The MSI Mystic Light headers and the RAM are not Lian Li devices. They are handled by
 [OpenRGB](https://openrgb.org) with a saved profile, applied at boot and after every resume by
-`lianctl-openrgb.service`:
+`kaze-openrgb.service`:
 
 1. `pacman -S openrgb`, then set the lighting with `openrgb` (GUI or CLI) and save it as
-   profile `lianctl-red`. ARGB headers start with 0 LEDs, so give them a size (`-sz`).
+   profile `kaze-red`. ARGB headers start with 0 LEDs, so give them a size (`-sz`).
 2. In `~/.config/OpenRGB/OpenRGB.json`, every `Lian Li …` detector must be `false`, so
-   OpenRGB never touches the devices lianctld owns. The installer refuses otherwise.
+   OpenRGB never touches the devices kazed owns. The installer refuses otherwise.
 3. Run `sudo packaging/openrgb/install-openrgb.sh`. It copies the settings to
-   `/etc/lianctl/openrgb` and enables the service.
+   `/etc/kaze/openrgb` and enables the service.
 
 ### Arch / CachyOS package
 
@@ -200,25 +200,27 @@ The MSI Mystic Light headers and the RAM are not Lian Li devices. They are handl
 
 ```sh
 cd packaging/arch && makepkg -f
-sudo pacman -U lianctl-*.pkg.tar.zst    # first time over a script install: sudo ./migrate-from-script.sh
+sudo pacman -U kaze-*.pkg.tar.zst    # first time over a script install: sudo ./migrate-from-script.sh
 ```
 
+Coming from the old `lianctl` package: build, then run `sudo ./migrate-from-lianctl.sh` once.
+
 The package puts the binaries in `/usr/bin` and the units, udev rules, sysusers and tmpfiles in
-`/usr/lib`. It also adds `lianctl-openrgb-setup`. `/etc/lianctl/config.toml` is created from
-`/usr/share/lianctl/config.toml` only if missing, and is never owned or overwritten by pacman.
-Upgrades restart `lianctld`. With the package installed, `install-system.sh` refuses to run.
+`/usr/lib`. It also adds `kaze-openrgb-setup`. `/etc/kaze/config.toml` is created from
+`/usr/share/kaze/config.toml` only if missing, and is never owned or overwritten by pacman.
+Upgrades restart `kazed`. With the package installed, `install-system.sh` refuses to run.
 
 ### Talking to the daemon
 
 ```sh
-lianctl status          # temperatures, percent, RPM, and which curve is in control
-lianctl status --json
-lianctl reload          # re-read config.toml; invalid configs are rejected, speeds don't jump
+kaze status          # temperatures, percent, RPM, and which curve is in control
+kaze status --json
+kaze reload          # re-read config.toml; invalid configs are rejected, speeds don't jump
 ```
 
-The daemon listens on `$XDG_RUNTIME_DIR/lianctl.sock` (user service) or `/run/lianctl/lianctl.sock` (system service). Clients try `$LIANCTL_SOCKET`, then the user socket, then the system socket. The protocol is one JSON line per
+The daemon listens on `$XDG_RUNTIME_DIR/kaze.sock` (user service) or `/run/kaze/kaze.sock` (system service). Clients try `$KAZE_SOCKET`, then the user socket, then the system socket. The protocol is one JSON line per
 request (`{"cmd":"status"}`, `{"cmd":"reload"}`). While it runs, `probe` and `identify` refuse to
-start because the daemon owns the devices. A second `lianctld` also refuses to start.
+start because the daemon owns the devices. A second `kazed` also refuses to start.
 
 It logs at startup, on reload, when an output moves 5 points or more, on sensor or write
 failures, and every 10 minutes otherwise. Use `RUST_LOG=debug` to log every tick.

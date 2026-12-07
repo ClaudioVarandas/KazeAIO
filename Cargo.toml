@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/lianctl-core", "crates/lianctl", "crates/lianctld"]
+members = ["crates/kaze-core", "crates/kaze", "crates/kazed"]
 
 [workspace.package]
 version = "0.1.0"
@@ -29,4 +29,4 @@ libc = "0.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-lianctl-core = { path = "crates/lianctl-core" }
+kaze-core = { path = "crates/kaze-core" }

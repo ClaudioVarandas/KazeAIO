@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
-use lianctl_core::config::{Config, SensorSource, Target};
-use lianctl_core::curve::{Curve, Ema, Governor};
-use lianctl_core::ipc::{CurveDemand, OutputStatus, SensorStatus, Status};
-use lianctl_core::{Device, Kind};
+use kaze_core::config::{Config, SensorSource, Target};
+use kaze_core::curve::{Curve, Ema, Governor};
+use kaze_core::ipc::{CurveDemand, OutputStatus, SensorStatus, Status};
+use kaze_core::{Device, Kind};
 use tracing::{debug, info, warn};
 
 use crate::ipc::Command;
@@ -49,7 +49,7 @@ pub struct Hardware {
 }
 
 fn needs(cfg: &Config) -> (bool, bool) {
-    use lianctl_core::config::RgbTarget;
+    use kaze_core::config::RgbTarget;
     let tl = cfg.outputs.iter().any(|o| matches!(o.target, Target::TlPort { .. }))
         || cfg.rgb.iter().any(|r| matches!(r.target, RgbTarget::TlPort { .. } | RgbTarget::AllTl));
     let aio = cfg.outputs.iter().any(|o| matches!(o.target, Target::AioFan | Target::AioPump))
@@ -71,14 +71,14 @@ impl Hardware {
 
     fn open_needed(needs_tl: bool, needs_aio: bool, stop: &AtomicBool) -> Result<Self> {
         let mut hw = Hardware { aio: None, tl: None };
-        for info in lianctl_core::discover()? {
+        for info in kaze_core::discover()? {
             let slot = match info.kind {
                 Kind::Aio if needs_aio && hw.aio.is_none() => &mut hw.aio,
                 Kind::FanController if needs_tl && hw.tl.is_none() => &mut hw.tl,
                 _ => continue,
             };
             let name = format!("{} [{}]", info.name, info.usb_path);
-            let dev = lianctl_core::open(info).with_context(|| format!("opening {name}"))?;
+            let dev = kaze_core::open(info).with_context(|| format!("opening {name}"))?;
             info!("opened {name}");
             *slot = Some(dev);
         }
@@ -194,7 +194,7 @@ pub struct Controller {
     /// Config updates for the screens thread.
     screen_cmds: Option<std::sync::mpsc::Sender<ScreenCmd>>,
     /// Lighting effects, re-applied whenever devices are (re)claimed.
-    rgb: Vec<lianctl_core::config::RgbCfg>,
+    rgb: Vec<kaze_core::config::RgbCfg>,
     /// Config as written (profiles are applied on top of it).
     base_cfg: Config,
     profile: Option<String>,
@@ -331,16 +331,16 @@ impl Controller {
     /// Send every configured lighting effect. Failures are logged only:
     /// lighting must never get in the way of cooling.
     fn apply_rgb(&self) {
-        use lianctl_core::config::{RgbScopeCfg, RgbTarget};
+        use kaze_core::config::{RgbScopeCfg, RgbTarget};
         if self.dry_run || self.rgb.is_empty() {
             return;
         }
         // Whole-zone effects first, so top/bottom/inner/outer ones refine them.
-        let mut entries: Vec<&lianctl_core::config::RgbCfg> = self.rgb.iter().collect();
+        let mut entries: Vec<&kaze_core::config::RgbCfg> = self.rgb.iter().collect();
         entries.sort_by_key(|r| r.scope != RgbScopeCfg::All);
         let (mut ok, mut failed) = (0, 0);
         for r in entries {
-            let jobs: Vec<(Option<&lianctl_core::Device>, Option<u8>)> = match r.target {
+            let jobs: Vec<(Option<&kaze_core::Device>, Option<u8>)> = match r.target {
                 RgbTarget::TlPort { port } => vec![(self.hw.tl.as_ref(), Some(port))],
                 RgbTarget::AllTl => {
                     let Some(tl) = self.hw.tl.as_ref() else {
@@ -521,7 +521,7 @@ impl Controller {
         let cfg = base.with_profile(profile.as_deref())?;
         let (needs_tl, needs_aio) = needs(&cfg);
         if (needs_tl && self.hw.tl.is_none()) || (needs_aio && self.hw.aio.is_none()) {
-            bail!("new config needs a device that is not open — restart lianctld instead");
+            bail!("new config needs a device that is not open — restart kazed instead");
         }
         let before = self.tl_ports();
         self.apply_config(&cfg)?;

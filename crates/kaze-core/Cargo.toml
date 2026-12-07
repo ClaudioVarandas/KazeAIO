@@ -1,5 +1,5 @@
 [package]
-name = "lianctl-core"
+name = "kaze-core"
 description = "Thin adapter over the lian-li-linux device core"
 version.workspace = true
 edition.workspace = true

@@ -1,4 +1,4 @@
-//! lianctld — drives Lian Li fans and pump from temperature curves.
+//! kazed — drives Lian Li fans and pump from temperature curves.
 
 mod control;
 mod ipc;
@@ -11,20 +11,20 @@ use std::sync::{mpsc, Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
 use clap::Parser;
-use lianctl_core::config::{Config, DEFAULT_CONFIG};
-use lianctl_core::ipc::Status;
+use kaze_core::config::{Config, DEFAULT_CONFIG};
+use kaze_core::ipc::Status;
 use tracing::{error, info};
 
 use control::{Controller, Hardware};
 
 #[derive(Parser)]
-#[command(name = "lianctld", version, about = "Lian Li fan/pump curve daemon")]
+#[command(name = "kazed", version, about = "Lian Li fan/pump curve daemon")]
 struct Args {
-    /// Config file (default: $XDG_CONFIG_HOME/lianctl/config.toml).
+    /// Config file (default: $XDG_CONFIG_HOME/kaze/config.toml).
     #[arg(long)]
     config: Option<PathBuf>,
-    /// Control socket (default: $XDG_RUNTIME_DIR/lianctl.sock; the system
-    /// service uses /run/lianctl/lianctl.sock).
+    /// Control socket (default: $XDG_RUNTIME_DIR/kaze.sock; the system
+    /// service uses /run/kaze/kaze.sock).
     #[arg(long)]
     socket: Option<PathBuf>,
     /// Read sensors and compute speeds, but never write to the hardware.
@@ -72,7 +72,7 @@ fn run(args: Args) -> Result<()> {
         return Ok(());
     }
     let cfg = Config::load(&path).with_context(|| {
-        "no usable config (create one with `lianctld --init`)".to_string()
+        "no usable config (create one with `kazed --init`)".to_string()
     })?;
     let mode = if args.offline { " — OFFLINE" } else if args.dry_run { " — DRY RUN" } else { "" };
     info!("config {}{mode}", path.display());
@@ -89,7 +89,7 @@ fn run(args: Args) -> Result<()> {
         ..Default::default()
     }));
     let (cmd_tx, cmd_rx) = mpsc::channel();
-    let socket = args.socket.clone().unwrap_or_else(lianctl_core::ipc::socket_path);
+    let socket = args.socket.clone().unwrap_or_else(kaze_core::ipc::socket_path);
     let _socket = ipc::serve(&socket, Arc::clone(&status), cmd_tx)?;
     let status_for_screens = Arc::clone(&status);
 
@@ -101,13 +101,13 @@ fn run(args: Args) -> Result<()> {
         Hardware::open(&cfg, &stop)?
     };
     let config_path = path.display().to_string();
-    // systemd sets STATE_DIRECTORY (StateDirectory=lianctl); otherwise keep
+    // systemd sets STATE_DIRECTORY (StateDirectory=kaze); otherwise keep
     // the state next to the config.
     let state_path = std::env::var_os("STATE_DIRECTORY")
         .map(PathBuf::from)
         .or_else(|| path.parent().map(|p| p.to_path_buf()))
         .unwrap_or_default()
-        .join(if std::env::var_os("STATE_DIRECTORY").is_some() { "state.json" } else { "lianctl-state.json" });
+        .join(if std::env::var_os("STATE_DIRECTORY").is_some() { "state.json" } else { "kaze-state.json" });
     let mut ctl = Controller::new(&cfg, hw, dry_run, config_path, state_path, status)?;
     ctl.start()?;
     // Always started (idle without screens) so `reload` can add some later.

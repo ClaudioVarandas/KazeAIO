@@ -1,0 +1,13 @@
+# kaze: Lian Li device access via group `kaze` (the system daemon's
+# user, plus any human added to the group for CLI use).
+# No TAG+="uaccess": its ACL plus a later chmod leaves the ACL `group::`
+# entry at --- (chmod only moves the mask), silently locking the group out.
+# Galahad II LCD / Vision AIO
+SUBSYSTEM=="usb",    ATTRS{idVendor}=="0416", ATTRS{idProduct}=="7395", GROUP="kaze", MODE="0660"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0416", ATTRS{idProduct}=="7395", GROUP="kaze", MODE="0660"
+# UNI FAN TL controller
+SUBSYSTEM=="usb",    ATTRS{idVendor}=="0416", ATTRS{idProduct}=="7372", GROUP="kaze", MODE="0660"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0416", ATTRS{idProduct}=="7372", GROUP="kaze", MODE="0660"
+# UNI FAN TL LCD (one per fan)
+SUBSYSTEM=="usb",    ATTRS{idVendor}=="04fc", ATTRS{idProduct}=="7393", GROUP="kaze", MODE="0660"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="04fc", ATTRS{idProduct}=="7393", GROUP="kaze", MODE="0660"

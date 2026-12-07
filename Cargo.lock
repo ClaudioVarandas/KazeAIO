@@ -3107,7 +3107,9 @@ dependencies = [
 name = "kaze-app"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "anyhow",
+ "image",
  "kaze-core",
  "slint",
  "slint-build",

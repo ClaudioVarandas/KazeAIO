@@ -241,7 +241,7 @@ impl Screens {
                 .iter()
                 .map(|n| {
                     let v = temps.get(n).copied().flatten();
-                    (label(n), v.map_or("--".into(), |c| format!("{c:.0}°")))
+                    (render::hud_label(n), v.map_or("--".into(), |c| format!("{c:.0}°")))
                 })
                 .collect();
             let changed = hud != job.hud;
@@ -302,13 +302,5 @@ impl Screens {
             self.fans.clear();
             self.fans_tried = Some(Instant::now());
         }
-    }
-}
-
-/// Short HUD label for a sensor name.
-fn label(name: &str) -> String {
-    match name {
-        "coolant" => "LIQ".into(),
-        n => n.chars().take(4).collect::<String>().to_uppercase(),
     }
 }

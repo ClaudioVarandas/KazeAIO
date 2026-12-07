@@ -170,6 +170,14 @@ pub fn list_images(path: &std::path::Path) -> Vec<std::path::PathBuf> {
     out
 }
 
+/// Short HUD label for a sensor name.
+pub fn hud_label(name: &str) -> String {
+    match name {
+        "coolant" => "LIQ".into(),
+        n => n.chars().take(4).collect::<String>().to_uppercase(),
+    }
+}
+
 const NEON_CYAN: Rgb<u8> = Rgb([0, 240, 255]);
 const NEON_PINK: Rgb<u8> = Rgb([255, 40, 200]);
 

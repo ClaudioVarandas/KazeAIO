@@ -1,0 +1,581 @@
+//! Screens page: per-screen settings (saved through kazed), a live preview
+//! drawn with the daemon's own renderer, and the image library (managed
+//! directly: the user is in group kaze, the folder is group-writable).
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Mutex, OnceLock};
+use std::thread;
+use std::time::SystemTime;
+
+use kaze_core::config::{ScreenCfg, ScreenTarget};
+use kaze_core::images::{self, Entry};
+use kaze_core::ipc::{self, Request, Response};
+use kaze_core::render::{self, Align};
+use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Weak};
+
+use crate::{model, sensor_label, AppWindow, Chip, ScreenItem, Thumb};
+
+const ROTATIONS: [(u64, &str); 4] = [(60, "1 min"), (300, "5 min"), (900, "15 min"), (3600, "1 h")];
+const THUMB_PX: u32 = 216;
+
+type Pixels = SharedPixelBuffer<Rgb8Pixel>;
+
+/// Thumbnails by file name, with the mtime they were made from.
+static THUMBS: Mutex<BTreeMap<String, (SystemTime, Pixels)>> = Mutex::new(BTreeMap::new());
+
+#[derive(Clone, PartialEq)]
+struct PreviewJob {
+    path: PathBuf,
+    mtime: Option<SystemTime>,
+    side: u32,
+    hud: Vec<(String, String)>,
+}
+
+#[derive(Default)]
+struct St {
+    saved: Option<Vec<ScreenCfg>>,
+    edits: HashMap<ScreenTarget, ScreenCfg>,
+    current: usize,
+    library: Vec<Entry>,
+    picked: Option<String>,
+    confirm_remove: bool,
+    sensors: Vec<(String, Option<f32>)>,
+    busy: bool,
+    message: (String, bool),
+    preview_tx: Option<Sender<PreviewJob>>,
+    last_job: Option<PreviewJob>,
+    preview_caption: String,
+}
+
+thread_local! {
+    static ST: RefCell<St> = RefCell::new(St::default());
+}
+
+fn lib_dir() -> PathBuf {
+    images::images_dir()
+}
+
+fn default_screen(target: ScreenTarget) -> ScreenCfg {
+    ScreenCfg { target, images: lib_dir(), rotate_s: 300, overlay: Vec::new(), brightness: None }
+}
+
+impl St {
+    /// Saved entries, plus the AIO and the fans if the config lacks them.
+    fn items(&self) -> Vec<ScreenCfg> {
+        let mut v = self.saved.clone().unwrap_or_default();
+        for t in [ScreenTarget::AioLcd, ScreenTarget::AllFanLcds] {
+            if !v.iter().any(|s| s.target == t) {
+                v.push(default_screen(t));
+            }
+        }
+        v.sort_by_key(|s| match s.target {
+            ScreenTarget::AioLcd => (0, 0, 0),
+            ScreenTarget::AllFanLcds => (1, 0, 0),
+            ScreenTarget::FanLcd { port, fan } => (2, port, fan),
+        });
+        v
+    }
+
+    fn effective(&self, s: &ScreenCfg) -> ScreenCfg {
+        self.edits.get(&s.target).cloned().unwrap_or_else(|| s.clone())
+    }
+
+    fn current(&self) -> Option<(ScreenCfg, ScreenCfg)> {
+        let items = self.items();
+        let base = items.get(self.current.min(items.len().saturating_sub(1)))?.clone();
+        Some((self.effective(&base), base))
+    }
+
+    fn change(&mut self, f: impl FnOnce(&mut ScreenCfg)) {
+        let Some((mut cfg, base)) = self.current() else { return };
+        f(&mut cfg);
+        if cfg == base {
+            self.edits.remove(&cfg.target);
+        } else {
+            self.edits.insert(cfg.target, cfg);
+        }
+        self.message = (String::new(), false);
+    }
+
+    fn single_file(cfg: &ScreenCfg) -> Option<String> {
+        (cfg.images != lib_dir() && cfg.images.extension().is_some())
+            .then(|| cfg.images.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .flatten()
+    }
+}
+
+pub fn init(ui: &AppWindow) {
+    let (tx, rx) = mpsc::channel();
+    ST.with_borrow_mut(|s| s.preview_tx = Some(tx));
+    let w = ui.as_weak();
+    thread::spawn(move || preview_worker(rx, w));
+
+    let w = ui.as_weak();
+    ui.on_s_pick_screen(move |i| {
+        edit(&w, |s| {
+            s.current = i.max(0) as usize;
+            s.confirm_remove = false;
+        })
+    });
+    let w = ui.as_weak();
+    ui.on_s_set_single(move |single| {
+        edit(&w, |s| {
+            let pick = s.picked.clone().or_else(|| s.library.first().map(|e| e.name.clone()));
+            s.change(|c| {
+                if !single {
+                    c.images = lib_dir();
+                } else if St::single_file(c).is_none() {
+                    if let Some(n) = pick {
+                        c.images = lib_dir().join(n);
+                    }
+                }
+            });
+            if single && s.current().is_some_and(|(c, _)| St::single_file(&c).is_none()) {
+                s.message = ("a biblioteca está vazia: adiciona uma imagem primeiro".into(), true);
+            }
+        })
+    });
+    let w = ui.as_weak();
+    ui.on_s_pick_rotation(move |k| {
+        edit(&w, |s| {
+            if let Ok(v) = k.parse() {
+                s.change(|c| c.rotate_s = v);
+            }
+        })
+    });
+    let w = ui.as_weak();
+    ui.on_s_toggle_overlay(move |k| {
+        edit(&w, |s| {
+            let order: Vec<String> = s.sensors.iter().map(|(n, _)| n.clone()).collect();
+            s.change(|c| {
+                let k = k.to_string();
+                if let Some(i) = c.overlay.iter().position(|n| *n == k) {
+                    c.overlay.remove(i);
+                } else {
+                    c.overlay.push(k);
+                    c.overlay.sort_by_key(|n| order.iter().position(|o| o == n).unwrap_or(99));
+                }
+            });
+        })
+    });
+    let w = ui.as_weak();
+    ui.on_s_toggle_brightness(move || {
+        edit(&w, |s| s.change(|c| c.brightness = if c.brightness.is_some() { None } else { Some(100) }))
+    });
+    let w = ui.as_weak();
+    ui.on_s_brightness_changed(move |v| edit(&w, |s| s.change(|c| c.brightness = Some(v.round().clamp(0.0, 100.0) as u8))));
+    let w = ui.as_weak();
+    ui.on_s_pick_thumb(move |n| {
+        edit(&w, |s| {
+            s.picked = Some(n.to_string());
+            s.confirm_remove = false;
+            // In single-image mode, picking an image is choosing it.
+            if s.current().is_some_and(|(c, _)| St::single_file(&c).is_some()) {
+                s.change(|c| c.images = lib_dir().join(n.as_str()));
+            }
+        })
+    });
+    let w = ui.as_weak();
+    ui.on_s_use_picked(move || {
+        edit(&w, |s| {
+            if let Some(n) = s.picked.clone() {
+                s.change(|c| c.images = lib_dir().join(n));
+            }
+        })
+    });
+    let w = ui.as_weak();
+    ui.on_s_reframe(move |a| {
+        let align = match a.as_str() {
+            "left" => Align::Left,
+            "right" => Align::Right,
+            "top" => Align::Top,
+            "bottom" => Align::Bottom,
+            _ => Align::Center,
+        };
+        let Some(name) = ST.with_borrow(|s| s.picked.clone()) else { return };
+        library_job(&w, move || images::reframe(&lib_dir(), &name, align).map(|()| (None, "reenquadrada".to_string())));
+    });
+    let w = ui.as_weak();
+    ui.on_s_remove_picked(move || {
+        let confirmed = ST.with_borrow_mut(|s| {
+            let c = s.confirm_remove;
+            s.confirm_remove = !c;
+            c
+        });
+        if !confirmed {
+            if let Some(ui) = w.upgrade() {
+                refresh(&ui);
+            }
+            return;
+        }
+        let Some(name) = ST.with_borrow_mut(|s| s.picked.take()) else { return };
+        // Screens still pointing at it would go blank: refuse.
+        let used = ST.with_borrow(|s| {
+            s.items().iter().map(|c| s.effective(c)).any(|c| St::single_file(&c).as_deref() == Some(name.as_str()))
+        });
+        if used {
+            edit(&w, |s| {
+                s.picked = Some(name.clone());
+                s.message = (format!("{name} está escolhida num ecrã: troca-a antes de a remover"), true);
+            });
+            return;
+        }
+        library_job(&w, move || images::remove(&lib_dir(), &name).map(|_| (None, format!("{name} removida"))));
+    });
+    let w = ui.as_weak();
+    ui.on_s_add_images(move || {
+        let w = w.clone();
+        thread::spawn(move || {
+            let files = match pick_files() {
+                Ok(f) => f,
+                Err(e) => return report(&w, Err(e)),
+            };
+            if files.is_empty() {
+                return;
+            }
+            let dir = lib_dir();
+            let (mut last, mut ok, mut errors) = (None, 0, Vec::new());
+            for f in &files {
+                match images::add(f, &dir, Align::Center, true) {
+                    Ok(p) => {
+                        ok += 1;
+                        last = p.file_name().map(|n| n.to_string_lossy().into_owned());
+                    }
+                    Err(e) => errors.push(format!("{e:#}")),
+                }
+            }
+            let msg = if errors.is_empty() {
+                Ok((last, format!("{ok} imagem(ns) adicionada(s)")))
+            } else {
+                Err(format!("{ok} adicionada(s); falhou: {}", errors.join("; ")))
+            };
+            rescan(&w, true);
+            report(&w, msg);
+        });
+    });
+    let w = ui.as_weak();
+    ui.on_s_revert(move || {
+        edit(&w, |s| {
+            s.edits.clear();
+            s.message = ("alterações descartadas".into(), false);
+        })
+    });
+    let w = ui.as_weak();
+    ui.on_s_save(move || {
+        let edits: Vec<ScreenCfg> = ST.with_borrow_mut(|s| {
+            s.busy = true;
+            s.edits.values().cloned().collect()
+        });
+        if let Some(ui) = w.upgrade() {
+            refresh(&ui);
+        }
+        let w = w.clone();
+        thread::spawn(move || save(w, edits));
+    });
+}
+
+fn save(w: Weak<AppWindow>, edits: Vec<ScreenCfg>) {
+    let mut done = Vec::new();
+    let mut error = None;
+    for screen in edits {
+        let target = screen.target;
+        match ipc::request(&Request::SetScreen { screen }) {
+            Ok(Response::Ok { .. }) => done.push(target),
+            Ok(Response::Error { message }) => {
+                error = Some(message);
+                break;
+            }
+            Ok(_) => {
+                error = Some("resposta inesperada do kazed".into());
+                break;
+            }
+            Err(e) => {
+                error = Some(format!("{e:#}"));
+                break;
+            }
+        }
+    }
+    let saved = fetch().ok();
+    let _ = w.upgrade_in_event_loop(move |ui| {
+        ST.with_borrow_mut(|s| {
+            s.busy = false;
+            for t in &done {
+                s.edits.remove(t);
+            }
+            if saved.is_some() {
+                s.saved = saved;
+            }
+            s.message = match error {
+                Some(m) => (format!("não guardado: {m}"), true),
+                None => ("guardado: os ecrãs mudam dentro de segundos".into(), false),
+            };
+        });
+        refresh(&ui);
+    });
+}
+
+pub fn fetch() -> Result<Vec<ScreenCfg>, String> {
+    match ipc::request(&Request::Screens) {
+        Ok(Response::Screens { screens }) => Ok(screens),
+        Ok(Response::Error { message }) => Err(message),
+        Ok(_) => Err("resposta inesperada do kazed".into()),
+        Err(e) => Err(format!("{e:#}")),
+    }
+}
+
+pub fn set_saved(ui: &AppWindow, screens: Vec<ScreenCfg>) {
+    ST.with_borrow_mut(|s| s.saved = Some(screens));
+    refresh(ui);
+}
+
+pub fn set_live(ui: &AppWindow, sensors: Vec<(String, Option<f32>)>) {
+    ST.with_borrow_mut(|s| s.sensors = sensors);
+    refresh(ui);
+}
+
+/// Run a library change off the UI thread, then rescan and report.
+fn library_job(w: &Weak<AppWindow>, job: impl FnOnce() -> anyhow::Result<(Option<String>, String)> + Send + 'static) {
+    let w = w.clone();
+    thread::spawn(move || {
+        let r = job().map_err(|e| format!("{e:#}"));
+        rescan(&w, true);
+        report(&w, r);
+    });
+}
+
+/// Show a message; `Some(name)` also picks that image.
+fn report(w: &Weak<AppWindow>, r: Result<(Option<String>, String), String>) {
+    let _ = w.upgrade_in_event_loop(move |ui| {
+        ST.with_borrow_mut(|s| {
+            s.confirm_remove = false;
+            match r {
+                Ok((pick, msg)) => {
+                    if pick.is_some() {
+                        s.picked = pick;
+                    }
+                    s.message = (msg, false);
+                }
+                Err(e) => s.message = (e, true),
+            }
+        });
+        refresh(&ui);
+    });
+}
+
+static LIB_SIG: Mutex<Option<Vec<(String, Option<SystemTime>)>>> = Mutex::new(None);
+
+/// Re-list the library if it changed (or `force`), making thumbnails for
+/// new or changed files. Safe to call from any thread but the UI's.
+pub fn rescan(w: &Weak<AppWindow>, force: bool) {
+    let dir = lib_dir();
+    let entries = images::list(&dir);
+    let sig: Vec<(String, Option<SystemTime>)> = entries.iter().map(|e| (e.name.clone(), mtime(&e.path))).collect();
+    {
+        let mut last = LIB_SIG.lock().unwrap();
+        if !force && last.as_ref() == Some(&sig) {
+            return;
+        }
+        *last = Some(sig.clone());
+    }
+    for (e, (_, mt)) in entries.iter().zip(&sig) {
+        let Some(mt) = *mt else { continue };
+        let fresh = THUMBS.lock().unwrap().get(&e.name).is_some_and(|(t, _)| *t == mt);
+        if fresh {
+            continue;
+        }
+        if let Ok(img) = image::open(&e.path) {
+            let t = img.thumbnail(THUMB_PX, THUMB_PX).to_rgb8();
+            let px = Pixels::clone_from_slice(t.as_raw(), t.width(), t.height());
+            THUMBS.lock().unwrap().insert(e.name.clone(), (mt, px));
+        }
+    }
+    THUMBS.lock().unwrap().retain(|n, _| entries.iter().any(|e| &e.name == n));
+    let _ = w.upgrade_in_event_loop(move |ui| {
+        ST.with_borrow_mut(|s| {
+            if s.picked.as_ref().is_some_and(|p| !entries.iter().any(|e| &e.name == p)) {
+                s.picked = None;
+            }
+            s.library = entries;
+            s.last_job = None; // a file may have changed under the preview
+        });
+        refresh(&ui);
+    });
+}
+
+fn mtime(p: &Path) -> Option<SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+/// KDE's file dialog, or GNOME's.
+fn pick_files() -> Result<Vec<PathBuf>, String> {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    let filter = "Imagens (*.jpg *.jpeg *.png *.webp *.JPG *.JPEG *.PNG *.WEBP)";
+    let out = std::process::Command::new("kdialog")
+        .args(["--title", "Adicionar imagens", "--multiple", "--separate-output", "--getopenfilename", &home, filter])
+        .output()
+        .or_else(|_| {
+            std::process::Command::new("zenity")
+                .args([
+                    "--file-selection",
+                    "--multiple",
+                    "--separator=\n",
+                    "--title=Adicionar imagens",
+                    "--file-filter=Imagens | *.jpg *.jpeg *.png *.webp *.JPG *.JPEG *.PNG *.WEBP",
+                ])
+                .output()
+        })
+        .map_err(|_| "não encontrei um seletor de ficheiros (kdialog ou zenity)".to_string())?;
+    // Exit code 1: cancelled.
+    Ok(String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect())
+}
+
+fn preview_worker(rx: Receiver<PreviewJob>, w: Weak<AppWindow>) {
+    static FONT: OnceLock<Option<ab_glyph::FontVec>> = OnceLock::new();
+    while let Ok(mut job) = rx.recv() {
+        while let Ok(newer) = rx.try_recv() {
+            job = newer; // only the latest matters
+        }
+        let px = render::load_square(&job.path, job.side).ok().map(|mut img| {
+            if let Some(font) = FONT.get_or_init(|| render::load_font().ok()) {
+                render::draw_hud(&mut img, font, &job.hud);
+            }
+            Pixels::clone_from_slice(img.as_raw(), img.width(), img.height())
+        });
+        let _ = w.upgrade_in_event_loop(move |ui| match px {
+            Some(px) => {
+                ui.set_s_preview(Image::from_rgb8(px));
+                ui.set_s_preview_ready(true);
+            }
+            None => ui.set_s_preview_ready(false),
+        });
+    }
+}
+
+fn edit(w: &Weak<AppWindow>, f: impl FnOnce(&mut St)) {
+    ST.with_borrow_mut(f);
+    if let Some(ui) = w.upgrade() {
+        refresh(&ui);
+    }
+}
+
+fn target_label(t: ScreenTarget) -> (String, &'static str) {
+    match t {
+        ScreenTarget::AioLcd => ("Bomba".into(), "480×480"),
+        ScreenTarget::AllFanLcds => ("Ventoinhas".into(), "todas · 400×400"),
+        ScreenTarget::FanLcd { port, fan } => (format!("Ventoinha {port}-{fan}"), "400×400"),
+    }
+}
+
+fn refresh(ui: &AppWindow) {
+    ST.with_borrow_mut(|s| {
+        ui.set_s_loaded(s.saved.is_some());
+        ui.set_s_message(s.message.0.clone().into());
+        ui.set_s_message_bad(s.message.1);
+        ui.set_s_busy(s.busy);
+        ui.set_s_dirty_count(s.edits.len() as i32);
+        ui.set_s_confirm_remove(s.confirm_remove);
+
+        let thumbs = THUMBS.lock().unwrap();
+        ui.set_s_thumbs(model(s.library.iter().map(|e| Thumb {
+            name: e.name.clone().into(),
+            image: thumbs.get(&e.name).map(|(_, px)| Image::from_rgb8(px.clone())).unwrap_or_default(),
+            has_original: e.original.is_some(),
+        })));
+        drop(thumbs);
+        ui.set_s_picked(s.picked.clone().unwrap_or_default().into());
+        ui.set_s_picked_has_original(
+            s.picked.as_ref().is_some_and(|p| s.library.iter().any(|e| &e.name == p && e.original.is_some())),
+        );
+
+        if s.saved.is_none() {
+            return;
+        }
+        let items = s.items();
+        s.current = s.current.min(items.len().saturating_sub(1));
+        ui.set_s_current(s.current as i32);
+        ui.set_s_screens(model(items.iter().map(|base| {
+            let c = s.effective(base);
+            let (label, size) = target_label(c.target);
+            let mode = match St::single_file(&c) {
+                Some(_) => "1 imagem".to_string(),
+                None => ROTATIONS
+                    .iter()
+                    .find(|(v, _)| *v == c.rotate_s)
+                    .map_or(format!("rotação {} s", c.rotate_s), |(_, l)| format!("rotação {l}")),
+            };
+            ScreenItem {
+                label: label.into(),
+                detail: format!("{size} · {mode}").into(),
+                dirty: s.edits.contains_key(&c.target),
+            }
+        })));
+
+        let Some((cfg, _)) = s.current() else { return };
+        let single = St::single_file(&cfg);
+        ui.set_s_single(single.is_some());
+        ui.set_s_single_name(single.clone().unwrap_or_default().into());
+        ui.set_s_rotations(model(ROTATIONS.iter().map(|(v, l)| Chip {
+            key: v.to_string().into(),
+            label: (*l).into(),
+            on: cfg.rotate_s == *v,
+        })));
+        ui.set_s_overlay(model(s.sensors.iter().map(|(n, _)| Chip {
+            key: n.clone().into(),
+            label: sensor_label(n).into(),
+            on: cfg.overlay.contains(n),
+        })));
+        ui.set_s_set_brightness(cfg.brightness.is_some());
+        ui.set_s_brightness(cfg.brightness.unwrap_or(100) as f32);
+
+        // Preview: the chosen image, or the picked/first library image.
+        let path = match &single {
+            Some(n) => Some(lib_dir().join(n)),
+            None => s
+                .picked
+                .as_ref()
+                .and_then(|p| s.library.iter().find(|e| &e.name == p))
+                .or(s.library.first())
+                .map(|e| e.path.clone()),
+        };
+        let side = if cfg.target == ScreenTarget::AioLcd { 480 } else { 400 };
+        let hud: Vec<(String, String)> = cfg
+            .overlay
+            .iter()
+            .map(|n| {
+                let v = s.sensors.iter().find(|(m, _)| m == n).and_then(|(_, v)| *v);
+                (render::hud_label(n), v.map_or("--".into(), |c| format!("{c:.0}°")))
+            })
+            .collect();
+        let caption = match (&path, &single) {
+            (None, _) => "a biblioteca está vazia".to_string(),
+            (Some(_), Some(_)) => "tal como fica no ecrã".to_string(),
+            (Some(p), None) => format!(
+                "{} · uma das imagens em rotação{}",
+                p.file_name().unwrap_or_default().to_string_lossy(),
+                if cfg.target == ScreenTarget::AllFanLcds { " (cada ventoinha mostra uma diferente)" } else { "" }
+            ),
+        };
+        if caption != s.preview_caption {
+            s.preview_caption = caption.clone();
+            ui.set_s_preview_caption(caption.into());
+        }
+        match path {
+            None => {
+                s.last_job = None;
+                ui.set_s_preview_ready(false);
+            }
+            Some(path) => {
+                let job = PreviewJob { mtime: mtime(&path), path, side, hud };
+                if s.last_job.as_ref() != Some(&job) {
+                    s.last_job = Some(job.clone());
+                    if let Some(tx) = &s.preview_tx {
+                        let _ = tx.send(job);
+                    }
+                }
+            }
+        }
+    });
+}

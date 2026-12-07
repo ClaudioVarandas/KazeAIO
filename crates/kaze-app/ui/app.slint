@@ -1,4 +1,6 @@
-// Kaze desktop app. Pages: overview (live); curves, screens, lights to come.
+// Kaze desktop app. Pages: overview, curves, screens; lights to come.
+
+import { Slider } from "std-widgets.slint";
 
 export struct SensorRow {
     label: string,
@@ -37,6 +39,24 @@ export struct CurveItem {
     detail: string,
     outputs: string,
     dirty: bool,
+}
+
+export struct ScreenItem {
+    label: string,
+    detail: string,
+    dirty: bool,
+}
+
+export struct Thumb {
+    name: string,
+    image: image,
+    has-original: bool,
+}
+
+export struct Chip {
+    key: string,
+    label: string,
+    on: bool,
 }
 
 export global Palette {
@@ -684,11 +704,381 @@ component CurvesPage inherits VerticalLayout {
     }
 }
 
+component ChipButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <color> accent;
+    callback clicked;
+    height: 30px;
+    min-width: cl.preferred-width + 24px;
+    border-radius: 15px;
+    background: root.on ? root.accent.with-alpha(0.22) : ca.has-hover ? #ffffff10 : #ffffff08;
+    border-width: 1px;
+    border-color: root.on ? root.accent : Palette.line;
+    animate background { duration: 120ms; }
+    cl := Text {
+        text: root.text;
+        color: root.on ? Palette.text : Palette.muted;
+        font-size: 12px;
+        font-weight: root.on ? 600 : 400;
+    }
+    ca := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component FieldLabel inherits Text {
+    color: Palette.muted;
+    font-size: 12px;
+}
+
+component ScreensPage inherits VerticalLayout {
+    in property <[ScreenItem]> screens;
+    in property <int> current;
+    in property <image> preview;
+    in property <bool> preview-ready;
+    in property <string> preview-caption;
+    in property <bool> single;
+    in property <string> single-name;
+    in property <[Chip]> rotations;
+    in property <[Chip]> overlay;
+    in property <bool> set-brightness;
+    in property <float> brightness;
+    in property <[Thumb]> thumbs;
+    in property <string> picked;
+    in property <bool> picked-has-original;
+    in property <bool> confirm-remove;
+    in property <int> dirty-count;
+    in property <bool> busy;
+    in property <string> message;
+    in property <bool> message-bad;
+    in property <bool> loaded;
+    in property <color> accent;
+
+    callback pick-screen(int);
+    callback set-single(bool);
+    callback pick-rotation(string);
+    callback toggle-overlay(string);
+    callback toggle-brightness();
+    callback brightness-changed(float);
+    callback pick-thumb(string);
+    callback use-picked();
+    callback reframe(string);
+    callback remove-picked();
+    callback add-images();
+    callback save();
+    callback revert();
+
+    padding: 24px;
+    spacing: 16px;
+
+    Text {
+        text: "Ecrãs";
+        font-size: 22px;
+        font-weight: 700;
+        color: Palette.text;
+    }
+
+    if !root.loaded: Card {
+        vertical-stretch: 1;
+        Placeholder {
+            title: "A carregar os ecrãs…";
+            body: root.message;
+        }
+    }
+
+    if root.loaded: Card {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for sc[i] in root.screens: ChipButton {
+                    text: sc.label + (sc.dirty ? "  •" : "");
+                    on: i == root.current;
+                    accent: root.accent;
+                    clicked => {
+                        root.pick-screen(i);
+                    }
+                }
+                if root.current >= 0 && root.current < root.screens.length: Text {
+                    text: root.screens[root.current].detail;
+                    color: Palette.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                spacing: 24px;
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    Rectangle {
+                        width: 230px;
+                        height: 230px;
+                        border-radius: 115px;
+                        clip: true;
+                        background: #000000;
+                        border-width: 2px;
+                        border-color: Palette.line;
+                        if root.preview-ready: Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: root.preview;
+                            image-fit: cover;
+                        }
+                        if !root.preview-ready: Text {
+                            text: "sem imagem";
+                            color: Palette.muted;
+                        }
+                    }
+                    Text {
+                        width: 230px;
+                        text: root.preview-caption;
+                        color: Palette.muted;
+                        font-size: 11px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    horizontal-stretch: 1;
+                    FieldLabel { text: "Imagens"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        ChipButton {
+                            text: "Todas, em rotação";
+                            on: !root.single;
+                            accent: root.accent;
+                            clicked => {
+                                root.set-single(false);
+                            }
+                        }
+                        ChipButton {
+                            text: "Só uma";
+                            on: root.single;
+                            accent: root.accent;
+                            clicked => {
+                                root.set-single(true);
+                            }
+                        }
+                    }
+                    if !root.single: HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            text: "muda a cada";
+                            color: Palette.muted;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        for r in root.rotations: ChipButton {
+                            text: r.label;
+                            on: r.on;
+                            accent: root.accent;
+                            clicked => {
+                                root.pick-rotation(r.key);
+                            }
+                        }
+                    }
+                    if root.single: Text {
+                        text: root.single-name == "" ? "escolhe a imagem na biblioteca, em baixo" : root.single-name;
+                        color: root.single-name == "" ? Palette.warn : Palette.text;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                    Rectangle { height: 6px; }
+                    FieldLabel { text: "Temperaturas no ecrã"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for o in root.overlay: ChipButton {
+                            text: o.label;
+                            on: o.on;
+                            accent: root.accent;
+                            clicked => {
+                                root.toggle-overlay(o.key);
+                            }
+                        }
+                    }
+                    Rectangle { height: 6px; }
+                    FieldLabel { text: "Brilho"; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        ChipButton {
+                            text: root.set-brightness ? "Definido" : "Não mexer";
+                            on: root.set-brightness;
+                            accent: root.accent;
+                            clicked => {
+                                root.toggle-brightness();
+                            }
+                        }
+                        if root.set-brightness: Slider {
+                            width: 200px;
+                            minimum: 0;
+                            maximum: 100;
+                            value: root.brightness;
+                            changed(v) => {
+                                root.brightness-changed(v);
+                            }
+                        }
+                        if root.set-brightness: Text {
+                            width: 40px;
+                            text: round(root.brightness) + "%";
+                            color: Palette.text;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        PillButton {
+                            text: root.busy ? "A guardar…" : root.dirty-count > 1 ? "Guardar (" + root.dirty-count + ")" : "Guardar";
+                            tint: root.dirty-count > 0 && !root.busy ? root.accent : Palette.muted;
+                            clicked => {
+                                if root.dirty-count > 0 && !root.busy {
+                                    root.save();
+                                }
+                            }
+                        }
+                        PillButton {
+                            text: "Repor";
+                            tint: root.dirty-count > 0 && !root.busy ? Palette.text : Palette.muted;
+                            clicked => {
+                                if root.dirty-count > 0 && !root.busy {
+                                    root.revert();
+                                }
+                            }
+                        }
+                        Rectangle { }
+                    }
+                    Text {
+                        text: root.message;
+                        color: root.message-bad ? Palette.bad : Palette.muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+
+    if root.loaded: Card {
+        height: 162px;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: "Biblioteca · " + root.thumbs.length;
+                    color: Palette.text;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Rectangle { }
+                if root.picked != "" && root.single: PillButton {
+                    text: "Usar esta";
+                    tint: root.accent;
+                    clicked => {
+                        root.use-picked();
+                    }
+                }
+                if root.picked != "" && root.picked-has-original: HorizontalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: "enquadrar";
+                        color: Palette.muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                    for a in [{ k: "left", l: "◀" }, { k: "top", l: "▲" }, { k: "center", l: "●" }, { k: "bottom", l: "▼" }, { k: "right", l: "▶" }]: ChipButton {
+                        text: a.l;
+                        accent: root.accent;
+                        clicked => {
+                            root.reframe(a.k);
+                        }
+                    }
+                }
+                if root.picked != "": PillButton {
+                    text: root.confirm-remove ? "Confirmar remoção" : "Remover";
+                    tint: Palette.bad;
+                    clicked => {
+                        root.remove-picked();
+                    }
+                }
+                PillButton {
+                    text: "Adicionar imagens…";
+                    tint: Palette.text;
+                    clicked => {
+                        root.add-images();
+                    }
+                }
+            }
+            Flickable {
+                content-width: max(self.width, root.thumbs.length * 102px);
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    for t in root.thumbs: Rectangle {
+                        property <bool> sel: t.name == root.picked;
+                        width: 94px;
+                        height: 94px;
+                        border-radius: 10px;
+                        clip: true;
+                        background: #000000;
+                        Image {
+                            width: parent.width;
+                            height: parent.height;
+                            source: t.image;
+                            image-fit: cover;
+                        }
+                        Rectangle {
+                            border-radius: 10px;
+                            border-width: parent.sel ? 3px : 1px;
+                            border-color: parent.sel ? root.accent : Palette.line;
+                        }
+                        tta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.pick-thumb(t.name);
+                            }
+                        }
+                        if tta.has-hover: Rectangle {
+                            y: parent.height - 22px;
+                            height: 22px;
+                            background: #000000b0;
+                            Text {
+                                text: t.name;
+                                color: #ffffff;
+                                font-size: 10px;
+                                overflow: elide;
+                                width: parent.width - 8px;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Kaze";
     background: Palette.bg;
     preferred-width: 1000px;
-    preferred-height: 660px;
+    preferred-height: 720px;
     min-width: 840px;
     min-height: 580px;
     default-font-size: 14px;
@@ -745,6 +1135,41 @@ export component AppWindow inherits Window {
     callback c-save();
     callback c-revert();
 
+    // Screens page.
+    in property <[ScreenItem]> s-screens;
+    in property <int> s-current;
+    in property <image> s-preview;
+    in property <bool> s-preview-ready;
+    in property <string> s-preview-caption;
+    in property <bool> s-single;
+    in property <string> s-single-name;
+    in property <[Chip]> s-rotations;
+    in property <[Chip]> s-overlay;
+    in property <bool> s-set-brightness;
+    in property <float> s-brightness;
+    in property <[Thumb]> s-thumbs;
+    in property <string> s-picked;
+    in property <bool> s-picked-has-original;
+    in property <bool> s-confirm-remove;
+    in property <int> s-dirty-count;
+    in property <bool> s-busy;
+    in property <string> s-message;
+    in property <bool> s-message-bad;
+    in property <bool> s-loaded;
+    callback s-pick-screen(int);
+    callback s-set-single(bool);
+    callback s-pick-rotation(string);
+    callback s-toggle-overlay(string);
+    callback s-toggle-brightness();
+    callback s-brightness-changed(float);
+    callback s-pick-thumb(string);
+    callback s-use-picked();
+    callback s-reframe(string);
+    callback s-remove-picked();
+    callback s-add-images();
+    callback s-save();
+    callback s-revert();
+
     property <color> accent: root.online ? Palette.profile-color(root.profile) : Palette.muted;
 
     HorizontalLayout {
@@ -793,7 +1218,10 @@ export component AppWindow inherits Window {
                 NavItem {
                     text: "Ecrãs";
                     accent: root.accent;
-                    enabled: false;
+                    active: root.page == 2;
+                    clicked => {
+                        root.page = 2;
+                    }
                 }
                 NavItem {
                     text: "Luzes";
@@ -969,7 +1397,43 @@ export component AppWindow inherits Window {
                 }
             }
         }
-            if root.page == 1: CurvesPage {
+            if root.page == 2: ScreensPage {
+            screens: root.s-screens;
+            current: root.s-current;
+            preview: root.s-preview;
+            preview-ready: root.s-preview-ready;
+            preview-caption: root.s-preview-caption;
+            single: root.s-single;
+            single-name: root.s-single-name;
+            rotations: root.s-rotations;
+            overlay: root.s-overlay;
+            set-brightness: root.s-set-brightness;
+            brightness: root.s-brightness;
+            thumbs: root.s-thumbs;
+            picked: root.s-picked;
+            picked-has-original: root.s-picked-has-original;
+            confirm-remove: root.s-confirm-remove;
+            dirty-count: root.s-dirty-count;
+            busy: root.s-busy;
+            message: root.s-message;
+            message-bad: root.s-message-bad;
+            loaded: root.s-loaded;
+            accent: root.accent;
+            pick-screen(i) => { root.s-pick-screen(i); }
+            set-single(b) => { root.s-set-single(b); }
+            pick-rotation(k) => { root.s-pick-rotation(k); }
+            toggle-overlay(k) => { root.s-toggle-overlay(k); }
+            toggle-brightness => { root.s-toggle-brightness(); }
+            brightness-changed(v) => { root.s-brightness-changed(v); }
+            pick-thumb(n) => { root.s-pick-thumb(n); }
+            use-picked => { root.s-use-picked(); }
+            reframe(a) => { root.s-reframe(a); }
+            remove-picked => { root.s-remove-picked(); }
+            add-images => { root.s-add-images(); }
+            save => { root.s-save(); }
+            revert => { root.s-revert(); }
+        }
+        if root.page == 1: CurvesPage {
             profiles: root.c-profiles;
             profile-labels: root.c-profile-labels;
             edit-profile: root.c-edit-profile;

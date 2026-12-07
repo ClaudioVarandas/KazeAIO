@@ -196,7 +196,7 @@ The MSI Mystic Light headers and the RAM are not Lian Li devices. They are handl
 
 ### Desktop app
 
-`kaze-app` (menu: **Kaze**; `kaze-app curvas` opens on the curves page):
+`kaze-app` (menu: **Kaze**; `kaze-app curvas` / `kaze-app ecras` open on that page):
 
 - **Visão geral** — profile switch, temperatures with a 30-minute chart,
   every fan and the pump (percent, rpm), boost.
@@ -205,6 +205,11 @@ The MSI Mystic Light headers and the RAM are not Lian Li devices. They are handl
   **Guardar** sends the edits to kazed, which validates them, keeps the
   previous file as `config.toml.bak`, rewrites only those lines (comments
   stay) and applies them without a restart.
+- **Ecrãs** — per screen (pump, fans): every image in rotation (1 min to
+  1 h) or a single one, the temperatures printed on it, brightness. The
+  round preview is drawn by the same renderer as the daemon. The library
+  below adds images (KDE/GNOME file dialog), reframes them from the saved
+  original (◀ ▲ ● ▼ ▶) and removes them.
 
 ## Arch / CachyOS package
 

@@ -4,6 +4,7 @@
 slint::include_modules!();
 
 mod curves;
+mod screens;
 
 use std::collections::HashMap;
 use std::thread;
@@ -25,6 +26,7 @@ fn main() -> anyhow::Result<()> {
     if let Some(page) = std::env::args().nth(1) {
         ui.set_page(match page.as_str() {
             "curvas" | "curves" => 1,
+            "ecras" | "ecrãs" | "screens" => 2,
             _ => 0,
         });
     }
@@ -45,6 +47,7 @@ fn main() -> anyhow::Result<()> {
     });
 
     curves::init(&ui);
+    screens::init(&ui);
 
     let weak = ui.as_weak();
     thread::spawn(move || poll(weak));
@@ -68,7 +71,13 @@ fn poll(weak: Weak<AppWindow>) {
     let mut history = History::default();
     let mut last_history: Option<Instant> = None;
     let mut need_curves = true;
+    let mut need_screens = true;
+    let mut last_scan: Option<Instant> = None;
     loop {
+        if last_scan.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+            last_scan = Some(Instant::now());
+            screens::rescan(&weak, false);
+        }
         let status = match ipc::request(&Request::Status) {
             Ok(Response::Status(s)) => Ok(s),
             Ok(Response::Error { message }) => Err(message),
@@ -79,6 +88,14 @@ fn poll(weak: Weak<AppWindow>) {
             if let Ok(Response::History(h)) = ipc::request(&Request::History) {
                 history = h;
                 last_history = Some(Instant::now());
+            }
+        }
+        if status.is_err() {
+            need_screens = true;
+        } else if need_screens {
+            if let Ok(list) = screens::fetch() {
+                need_screens = false;
+                let _ = weak.upgrade_in_event_loop(move |ui| screens::set_saved(&ui, list));
             }
         }
         if status.is_err() {
@@ -102,6 +119,7 @@ struct View {
     profile: String,
     profiles: Vec<String>,
     temps: HashMap<String, f32>,
+    sensor_list: Vec<(String, Option<f32>)>,
     sensors: Vec<(String, String, Color, bool)>,
     outputs: Vec<(String, f32, String, String)>,
     lines: Vec<(Color, String)>,
@@ -130,6 +148,7 @@ impl View {
         View {
             profile: s.profile.clone().unwrap_or_default(),
             profiles,
+            sensor_list: s.sensors.iter().map(|x| (x.name.clone(), x.celsius)).collect(),
             temps: s.sensors.iter().filter_map(|x| Some((x.name.clone(), x.celsius?))).collect(),
             sensors: s
                 .sensors
@@ -175,6 +194,7 @@ fn apply(ui: &AppWindow, view: Result<View, String>) {
     };
     ui.set_online(true);
     curves::set_live(ui, Some(v.profile.clone()).filter(|p| !p.is_empty()), v.temps);
+    screens::set_live(ui, v.sensor_list);
     ui.set_profile(v.profile.into());
     ui.set_profile_labels(strings(v.profiles.iter().map(|p| profile_label(p))));
     ui.set_profiles(strings(v.profiles.into_iter()));

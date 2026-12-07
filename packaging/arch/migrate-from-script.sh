@@ -42,4 +42,4 @@ fi
 echo
 echo "Done: $(pacman -Q lianctl). The AIO needs ~15 s to re-init."
 echo "  lianctl status"
-echo "Updates from now on: commit, then cd packaging/arch && makepkg -f && sudo pacman -U lianctl-*.pkg.tar.zst"
+echo "Updates from now on: commit, then cd packaging/arch && makepkg -f (--nodeps if cargo comes from rustup) && sudo pacman -U lianctl-*.pkg.tar.zst"

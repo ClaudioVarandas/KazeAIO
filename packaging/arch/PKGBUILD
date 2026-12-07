@@ -1,7 +1,9 @@
 # Local package of kaze, built from the committed HEAD of this checkout.
 #   cd packaging/arch && makepkg -f
 # First install over a script install: sudo ./migrate-from-script.sh
-pkgname=kaze
+# Not just "kaze": the AUR has an unrelated music player by that name, and
+# AUR helpers (paru, yay) would "upgrade" a local kaze package into it.
+pkgname=kaze-cooling
 pkgver=0.1.0.r31.g4b1aac5
 pkgrel=1
 pkgdesc="Lian Li fan, pump, LCD and RGB control daemon (Galahad II Vision, UNI FAN TL)"
@@ -15,6 +17,8 @@ optdepends=(
   'ttf-font: text for the screen HUD'
 )
 backup=()
+# The music player also installs /usr/bin/kaze.
+conflicts=(kaze)
 # makepkg LTO turns the C parts (hidapi) into GCC bitcode that rust-lld cannot link.
 options=(!lto)
 install=kaze.install

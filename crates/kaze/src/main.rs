@@ -113,7 +113,7 @@ fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
-    if matches!(cli.cmd, Cmd::Probe | Cmd::Identify { .. }) && core::ipc::daemon_running() {
+    if matches!(cli.cmd, Cmd::Probe | Cmd::Identify { save: Some(_) }) && core::ipc::daemon_running() {
         anyhow::bail!(
             "kazed is running and owns the devices. Use `kaze status`, or stop it first: \
              systemctl --user stop kazed"

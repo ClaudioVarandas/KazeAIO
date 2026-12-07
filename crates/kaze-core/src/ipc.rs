@@ -67,6 +67,10 @@ pub enum Request {
     /// Save a curve's points to the config file and apply it. With a
     /// profile, it goes into that profile's overrides.
     SetCurve { profile: Option<String>, curve: String, points: Vec<[f32; 2]> },
+    /// The configured screens.
+    Screens,
+    /// Save one screen's settings (matched by target) and apply them.
+    SetScreen { screen: crate::config::ScreenCfg },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,6 +79,7 @@ pub enum Response {
     Status(Status),
     History(History),
     Curves(CurvesInfo),
+    Screens { screens: Vec<crate::config::ScreenCfg> },
     Ok { message: String },
     Error { message: String },
 }

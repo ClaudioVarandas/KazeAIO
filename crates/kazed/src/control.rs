@@ -542,11 +542,60 @@ impl Controller {
         if let Some(p) = profile {
             anyhow::ensure!(self.base_cfg.profiles.contains_key(p), "no profile '{p}'");
         }
-        let path_buf = std::path::PathBuf::from(&self.config_path);
-        let path = path_buf.as_path();
-        let old = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        let new = kaze_core::config::edit_curve(&old, profile, curve, points)?;
-        let dir = path.parent().unwrap_or(std::path::Path::new("."));
+        // Only curve points change: apply them in place (no device, port,
+        // screen or RGB changes, so no full reload).
+        self.save_config(
+            |old| kaze_core::config::edit_curve(old, profile, curve, points),
+            |ctl, base| {
+                let cfg = base.with_profile(ctl.profile.as_deref())?;
+                ctl.apply_config(&cfg)?;
+                ctl.base_cfg = base;
+                Ok(())
+            },
+        )?;
+        self.last_log = None;
+        self.publish();
+        let what = format!("curve {curve}{}", profile.map(|p| format!(" ({p})")).unwrap_or_default());
+        info!("{what} saved");
+        Ok(format!("{what} saved"))
+    }
+
+    /// Save one screen's settings. Images must come from the image library.
+    fn set_screen(&mut self, screen: &kaze_core::config::ScreenCfg) -> Result<String> {
+        let lib = kaze_core::images::images_dir();
+        let lib = lib.canonicalize().unwrap_or(lib);
+        let img = screen.images.canonicalize().with_context(|| format!("{}", screen.images.display()))?;
+        anyhow::ensure!(
+            img == lib || img.parent() == Some(lib.as_path()),
+            "images must be the library ({}) or one file in it",
+            lib.display()
+        );
+        self.save_config(
+            |old| kaze_core::config::edit_screen(old, screen),
+            |ctl, base| {
+                if let Some(tx) = &ctl.screen_cmds {
+                    let _ = tx.send(ScreenCmd::Config(base.screens.clone()));
+                }
+                ctl.base_cfg = base;
+                Ok(())
+            },
+        )?;
+        let what = format!("screen {:?}", screen.target);
+        info!("{what} saved");
+        Ok("screen saved".into())
+    }
+
+    /// Edit the config file (previous one kept as `.bak`, atomic replace),
+    /// then apply the new config; the file is restored if applying fails.
+    fn save_config(
+        &mut self,
+        edit: impl FnOnce(&str) -> Result<String>,
+        apply: impl FnOnce(&mut Self, Config) -> Result<()>,
+    ) -> Result<()> {
+        let path = std::path::PathBuf::from(&self.config_path);
+        let old = std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        let new = edit(&old)?;
+        let dir = path.parent().unwrap_or(std::path::Path::new(".")).to_path_buf();
         let name = path.file_name().context("config path has no file name")?.to_string_lossy().into_owned();
         let writable = |e: std::io::Error| {
             anyhow::anyhow!(
@@ -570,25 +619,13 @@ impl Controller {
             f.write_all(new.as_bytes())?;
             f.sync_all()?;
         }
-        std::fs::rename(&tmp, path).map_err(writable)?;
-        // Only curve points changed: apply them in place (no device, port,
-        // screen or RGB changes, so no full reload). Undo the file on error.
-        let applied = (|| -> Result<()> {
-            let base: Config = toml::from_str(&new)?;
-            let cfg = base.with_profile(self.profile.as_deref())?;
-            self.apply_config(&cfg)?;
-            self.base_cfg = base;
-            Ok(())
-        })();
+        std::fs::rename(&tmp, &path).map_err(writable)?;
+        let applied = toml::from_str::<Config>(&new).map_err(anyhow::Error::from).and_then(|base| apply(self, base));
         if let Err(e) = applied {
-            let _ = std::fs::write(path, &old);
-            return Err(e.context("applying the new curve (config file restored)"));
+            let _ = std::fs::write(&path, &old);
+            return Err(e.context("applying the change (config file restored)"));
         }
-        self.last_log = None;
-        self.publish();
-        let what = format!("curve {curve}{}", profile.map(|p| format!(" ({p})")).unwrap_or_default());
-        info!("{what} saved");
-        Ok(format!("{what} saved"))
+        Ok(())
     }
 
     fn reload(&mut self) -> Result<String> {
@@ -684,6 +721,12 @@ impl Controller {
                         }
                         Command::Curves(reply) => {
                             let _ = reply.send(self.base_cfg.curves_info().map_err(|e| format!("{e:#}")));
+                        }
+                        Command::Screens(reply) => {
+                            let _ = reply.send(Ok(self.base_cfg.screens.clone()));
+                        }
+                        Command::SetScreen(screen, reply) => {
+                            let _ = reply.send(self.set_screen(&screen).map_err(|e| format!("{e:#}")));
                         }
                         Command::SetCurve { profile, curve, points, reply } => {
                             let r = self.set_curve(profile.as_deref(), &curve, &points);

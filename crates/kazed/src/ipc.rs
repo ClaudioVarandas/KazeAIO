@@ -23,6 +23,8 @@ pub enum Command {
     Boost(u64, Reply),
     Curves(Sender<Result<CurvesInfo, String>>),
     SetCurve { profile: Option<String>, curve: String, points: Vec<[f32; 2]>, reply: Reply },
+    Screens(Sender<Result<Vec<kaze_core::config::ScreenCfg>, String>>),
+    SetScreen(kaze_core::config::ScreenCfg, Reply),
 }
 
 /// Removes the socket file when dropped (normal daemon exit).
@@ -89,6 +91,11 @@ fn handle(
         Ok(Request::SetCurve { profile, curve, points }) => {
             ask(commands, |reply| Command::SetCurve { profile, curve, points, reply })
         }
+        Ok(Request::SetScreen { screen }) => ask(commands, |reply| Command::SetScreen(screen, reply)),
+        Ok(Request::Screens) => match fetch(commands, Command::Screens) {
+            Ok(screens) => Response::Screens { screens },
+            Err(message) => Response::Error { message },
+        },
         Ok(Request::Curves) => {
             let (tx, rx) = mpsc::channel();
             if commands.send(Command::Curves(tx)).is_err() {
@@ -106,6 +113,13 @@ fn handle(
     out.push('\n');
     (&stream).write_all(out.as_bytes())?;
     Ok(())
+}
+
+/// Ask the control loop for data.
+fn fetch<T>(commands: &Sender<Command>, make: impl FnOnce(Sender<Result<T, String>>) -> Command) -> Result<T, String> {
+    let (tx, rx) = mpsc::channel();
+    commands.send(make(tx)).map_err(|_| "control loop is not running".to_string())?;
+    rx.recv_timeout(Duration::from_secs(8)).map_err(|_| "daemon did not answer in time".to_string())?
 }
 
 /// Hand a request to the control loop and wait for its answer.

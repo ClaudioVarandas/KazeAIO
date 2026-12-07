@@ -492,6 +492,65 @@ pub fn edit_curve(text: &str, profile: Option<&str>, curve: &str, points: &[[f32
     Ok(out)
 }
 
+/// Replace one `[[screen]]` entry (matched by target) in config `text`,
+/// keeping comments and layout; append it if there is none. The result is
+/// parsed and validated before it is returned.
+pub fn edit_screen(text: &str, screen: &ScreenCfg) -> Result<String> {
+    use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
+    let mut doc: DocumentMut = text.parse().context("parsing config")?;
+    if doc.get("screen").is_none() {
+        doc.insert("screen", Item::ArrayOfTables(ArrayOfTables::new()));
+    }
+    let screens = doc["screen"].as_array_of_tables_mut().context("'screen' is not an array of [[screen]] tables")?;
+    let target_of = |t: &Table| -> Option<ScreenTarget> {
+        let v = t.get("target")?.as_value()?.to_string();
+        toml::from_str::<std::collections::BTreeMap<String, ScreenTarget>>(&format!("t = {v}")).ok()?.remove("t")
+    };
+    let idx = screens.iter().position(|t| target_of(t) == Some(screen.target));
+    if idx.is_none() {
+        let mut t = Table::new();
+        let mut target = InlineTable::new();
+        match screen.target {
+            ScreenTarget::AioLcd => {
+                target.insert("kind", "aio_lcd".into());
+            }
+            ScreenTarget::AllFanLcds => {
+                target.insert("kind", "all_fan_lcds".into());
+            }
+            ScreenTarget::FanLcd { port, fan } => {
+                target.insert("kind", "fan_lcd".into());
+                target.insert("port", (port as i64).into());
+                target.insert("fan", (fan as i64).into());
+            }
+        }
+        t.insert("target", Item::Value(Value::InlineTable(target)));
+        screens.push(t);
+    }
+    let i = idx.unwrap_or(screens.len() - 1);
+    let t = screens.get_mut(i).context("screen entry vanished")?;
+    t["images"] = toml_edit::value(screen.images.to_string_lossy().into_owned());
+    t["rotate_s"] = toml_edit::value(screen.rotate_s as i64);
+    if screen.overlay.is_empty() {
+        t.remove("overlay");
+    } else {
+        let mut a = Array::new();
+        for n in &screen.overlay {
+            a.push(n.as_str());
+        }
+        t["overlay"] = toml_edit::value(a);
+    }
+    match screen.brightness {
+        Some(b) => t["brightness"] = toml_edit::value(b as i64),
+        None => {
+            t.remove("brightness");
+        }
+    }
+    let out = doc.to_string();
+    let cfg: Config = toml::from_str(&out).context("edited config does not parse")?;
+    cfg.validate()?;
+    Ok(out)
+}
+
 pub const DEFAULT_CONFIG: &str = r##"# kaze configuration
 interval_ms = 1000
 # Every output goes here when the daemon stops (Ctrl-C, systemctl stop).
@@ -653,6 +712,38 @@ mod tests {
         assert!(edit_curve(DEFAULT_CONFIG, None, "nope", &pts).is_err());
         assert!(edit_curve(DEFAULT_CONFIG, Some("silent"), "radiator", &[[30.0, 150.0]]).is_err());
         assert!(edit_curve(DEFAULT_CONFIG, Some("silent"), "radiator", &[[30.0, 10.0], [30.0, 20.0]]).is_err());
+    }
+
+    #[test]
+    fn edit_screen_replaces_or_appends() {
+        let base = format!(
+            "{DEFAULT_CONFIG}\n# my screens\n[[screen]]\ntarget = {{ kind = \"aio_lcd\" }}  # pump\nimages = \"/x\"\nbrightness = 50\n"
+        );
+        let mut s = ScreenCfg {
+            target: ScreenTarget::AioLcd,
+            images: "/var/lib/kaze/images/a.jpg".into(),
+            rotate_s: 60,
+            overlay: vec!["cpu".into()],
+            brightness: None,
+        };
+        let out = edit_screen(&base, &s).unwrap();
+        assert!(out.contains("# my screens") && out.contains("# pump"), "{out}");
+        let cfg: Config = toml::from_str(&out).unwrap();
+        assert_eq!(cfg.screens, vec![s.clone()]);
+        // A new target is appended.
+        s.target = ScreenTarget::FanLcd { port: 1, fan: 2 };
+        s.overlay.clear();
+        s.brightness = Some(30);
+        let out = edit_screen(&out, &s).unwrap();
+        let cfg: Config = toml::from_str(&out).unwrap();
+        assert_eq!(cfg.screens.len(), 2);
+        assert_eq!(cfg.screens[1], s);
+        // Validation runs.
+        s.overlay = vec!["nope".into()];
+        assert!(edit_screen(&out, &s).is_err());
+        s.overlay.clear();
+        s.rotate_s = 1;
+        assert!(edit_screen(&out, &s).is_err());
     }
 
     #[test]

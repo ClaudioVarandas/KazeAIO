@@ -1,55 +1,102 @@
 # Kaze (風)
 
-Lian Li cooling, RGB and LCD control for Linux.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-dark.svg)](https://slint.dev)
+
+Cooling, LCD and RGB control for Lian Li hardware on Linux: fan and pump curves, images and live
+temperatures on the pump and fan screens, lighting effects, a desktop app and a Plasma tray
+widget.
+
+![The pump screen: a live temperature gauge, clock and values over an image](docs/images/pump-screen.png)
+
+> **Not affiliated with Lian Li.** Kaze drives your pump and fans and can write startup images
+> to the fan LCDs' flash. It has a failsafe (100% on sensor loss), but you use it at your own
+> risk; see the [licence](LICENSE).
 
 The device protocol comes from [sgtaziz/lian-li-linux](https://github.com/sgtaziz/lian-li-linux)
 (MIT), used as a library and pinned to a release commit. Everything above it, such as the daemon,
-fan curves, LCD rendering and UI, is ours.
+fan curves, LCD rendering and UI, is Kaze's own.
 
-## Layout
+## Features
 
-| Path | Purpose |
-|---|---|
-| `crates/kaze-core` | Adapter: the only code that touches upstream crates |
-| `crates/kaze` | CLI (`status`, `reload`, `images`, `preview`, `list`, `probe`, `identify`) |
-| `crates/kazed` | Daemon: sensors → curves → fans/pump, screens, lighting |
-| `crates/kaze-app` | Desktop app (Slint), English with a PT-PT translation |
-| `plasmoid/org.kaze.tray` | Plasma tray widget |
-| `packaging/udev` | Device access for group `kaze` |
-| `packaging/systemd` | User service for `kazed` (starts at login) |
-| `packaging/system`, `packaging/install-system.sh` | Boot-time system service |
+- **Fan and pump curves** from hwmon, NVIDIA (NVML) and AIO coolant sensors, with smoothing,
+  ramps, hysteresis, profiles (silent / balance / performance), a timed boost and a failsafe.
+- **Screens**: image slideshows on the AIO pump LCD and every TL LCD fan, with an overlay: a big
+  value with a ring gauge that turns green / orange / red at your limits, a clock, more values in
+  lines, your font and neon colours.
+- **Lighting**: hardware effects for the TL fans, the pump ring and the AIO's fans; RAM and
+  motherboard through an OpenRGB profile.
+- **Desktop app** (English / European Portuguese) with a live preview of each screen, a curve
+  editor and the lighting settings, all saved to the same config file.
+- Runs as a **sandboxed system service** from boot, recovers after suspend and USB resets.
 
-## Hardware this targets
+## Hardware
 
-| Device | USB ID |
-|---|---|
-| Galahad II LCD / Vision AIO | `0416:7395` |
-| UNI FAN TL controller | `0416:7372` |
-| UNI FAN TL LCD (×6) | `04fc:7393` |
+| Device | USB ID | Notes |
+|---|---|---|
+| Galahad II LCD / Vision AIO | `0416:7395` | pump, AIO fans, 480×480 round screen, pump-head ring |
+| UNI FAN TL controller | `0416:7372` | fan speeds and lighting, ports 1–3 |
+| UNI FAN TL LCD fans | `04fc:7393` | round screens; tested on firmware V1.01.06 |
 
-## Setup
+Other Lian Li devices are not supported. Only one program can drive the devices at a time: stop
+L-Connect (under Windows) or the lian-li-linux daemon first.
 
-```sh
-sudo groupadd -r kaze && sudo usermod -aG kaze "$USER"   # log in again afterwards
-sudo install -m644 packaging/udev/60-kaze.rules /etc/udev/rules.d/
-sudo udevadm control --reload && sudo udevadm trigger
-```
+## Install
 
-(`install-system.sh` does all of this for you.)
+### Arch Linux and derivatives
 
-Build dependencies on Arch: `libusb`, `libjpeg-turbo`, `systemd-libs`, `pkgconf`.
-
-## Usage
+Download `kaze-aio-<version>-x86_64.pkg.tar.zst` from the
+[releases](https://github.com/ClaudioVarandas/kazeAIO/releases), or build it:
 
 ```sh
-cargo run -p kaze -- list          # bus scan, opens nothing
-cargo run -p kaze -- probe         # open devices, read firmware and telemetry
-cargo run -p kaze -- probe --json
-cargo run -p kaze -- identify      # show "port-fan" on every fan LCD
-RUST_LOG=debug cargo run -p kaze -- probe
+git clone https://github.com/ClaudioVarandas/kazeAIO.git
+cd kazeAIO/packaging/arch && makepkg -si     # builds the tagged release from GitHub
 ```
 
-Only one program can drive the devices at a time. Stop L-Connect or the lian-li-linux daemon first.
+Then:
+
+```sh
+sudo pacman -U kaze-aio-*.pkg.tar.zst
+sudo usermod -aG kaze "$USER"                # log in again afterwards
+sudo systemctl enable --now kazed
+```
+
+The package is named `kaze-aio` because the AUR's `kaze` is an unrelated music player. It puts
+the binaries in `/usr/bin` and the units, udev rules, sysusers and tmpfiles in `/usr/lib`, and
+adds `kaze-openrgb-setup`. `/etc/kaze/config.toml` is created from `/usr/share/kaze/config.toml`
+only if missing, and pacman never owns or overwrites it. Upgrades restart `kazed`.
+
+### Other distributions (from source)
+
+Needs Rust 1.98 or newer and the development files of `libusb`, `libjpeg-turbo`, `systemd`
+(libudev), `fontconfig`, `freetype`, `libxkbcommon` and `wayland`, plus `pkg-config`.
+
+```sh
+cargo build --release
+sudo ./packaging/install-system.sh     # undo: sudo ./packaging/uninstall-system.sh
+```
+
+See [Run from boot](#run-from-boot-system-service) for what the script does.
+
+## Quick start
+
+1. Edit `/etc/kaze/config.toml` (sudo). The example has every option, commented: sensors,
+   curves, outputs (`radiator`, `front`, `bottom`, `rear`, `pump`), screens and lighting.
+   Name your fans after where they sit in your case.
+2. `kaze reload` applies it without a restart; an invalid config is rejected and the old one stays.
+3. `kaze status` shows temperatures, speeds and which curve is in control.
+4. Add images with `kaze images add ~/Pictures/*.jpg`, or open the desktop app (**Kaze** in the
+   menu) and use the Screens page.
+
+## Command line
+
+```sh
+kaze list          # bus scan, opens nothing
+kaze probe         # open devices, read firmware and telemetry (only while kazed is stopped)
+kaze identify      # show "port-fan" on every fan LCD, to name your fans
+kaze status        # live state from the daemon (--json for scripts)
+kaze profile silent; kaze boost 10m
+```
 
 ## Fan curves (`kazed`)
 
@@ -228,7 +275,7 @@ Lighting errors are only logged; they never affect fan control.
 
 ### Motherboard and RAM lighting (OpenRGB)
 
-The MSI Mystic Light headers and the RAM are not Lian Li devices. They are handled by
+Motherboard ARGB headers and RAM are not Lian Li devices. They are handled by
 [OpenRGB](https://openrgb.org) with a saved profile, applied at boot and after every resume by
 `kaze-openrgb.service`:
 
@@ -274,21 +321,7 @@ edits until **Save**. A bar at the bottom shows what is unsaved and offers **Rev
 - **Lights**: effect, colours, speed and direction for the TL fans, the pump ring and the
   radiator fans.
 
-## Arch / CachyOS package
-
-`packaging/arch/PKGBUILD` builds a pacman package from the committed `HEAD` of this checkout:
-
-```sh
-cd packaging/arch && makepkg -f
-sudo pacman -U kaze-aio-*.pkg.tar.zst    # first time over a script install: sudo ./migrate-from-script.sh
-```
-
-The package is named `kaze-aio`, because the AUR's `kaze` is an unrelated music player that AUR helpers would otherwise swap in. Coming from the old `lianctl` package: build, then run `sudo ./migrate-from-lianctl.sh` once.
-
-The package puts the binaries in `/usr/bin` and the units, udev rules, sysusers and tmpfiles in
-`/usr/lib`. It also adds `kaze-openrgb-setup`. `/etc/kaze/config.toml` is created from
-`/usr/share/kaze/config.toml` only if missing, and is never owned or overwritten by pacman.
-Upgrades restart `kazed`. With the package installed, `install-system.sh` refuses to run.
+## Daemon
 
 ### Talking to the daemon
 
@@ -305,6 +338,17 @@ start because the daemon owns the devices. A second `kazed` also refuses to star
 It logs at startup, on reload, when an output moves 5 points or more, on sensor or write
 failures, and every 10 minutes otherwise. Use `RUST_LOG=debug` to log every tick.
 
-## Updating upstream
+## Development
 
-Bump `rev` in the root `Cargo.toml`, then `cargo update -p lianli-devices` and re-run `probe`.
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the code layout, the build and test loop,
+and how to render screen overlays without hardware. Changes are listed in
+[CHANGELOG.md](CHANGELOG.md).
+
+## Credits and licence
+
+- Device protocol: [sgtaziz/lian-li-linux](https://github.com/sgtaziz/lian-li-linux) (MIT).
+- Desktop app UI: [Slint](https://slint.dev), used under its Royalty-free License 2.0.
+- Photos in the screenshot: Alex Knight and Cheng Feng, on [Unsplash](https://unsplash.com).
+
+Kaze is released under the [MIT licence](LICENSE). Third-party licences are listed in
+[THIRD-PARTY.md](THIRD-PARTY.md).

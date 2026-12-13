@@ -483,8 +483,8 @@ impl St {
         self.put(cfg);
     }
 
-    /// "Só esta ventoinha" (own entry, starting from the shared settings)
-    /// or "igual às outras" (no entry).
+    /// "This fan only" (own entry, starting from the shared settings)
+    /// or "Same as the others" (no entry).
     fn set_own(&mut self, own: bool) {
         let Sel::Fan(port, fan) = self.sel else { return };
         let t = ScreenTarget::FanLcd { port, fan };
@@ -824,7 +824,9 @@ fn report(w: &Weak<AppWindow>, r: Result<(Option<String>, String), String>) {
     });
 }
 
-static LIB_SIG: Mutex<Option<Vec<(String, Option<SystemTime>)>>> = Mutex::new(None);
+/// Library file names and modification times, to notice changes.
+type LibSig = Vec<(String, Option<SystemTime>)>;
+static LIB_SIG: Mutex<Option<LibSig>> = Mutex::new(None);
 
 /// Re-list the library if it changed (or `force`), making thumbnails for
 /// new or changed files. Safe to call from any thread but the UI's.

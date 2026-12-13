@@ -952,7 +952,7 @@ component CaseView inherits Rectangle {
             border-width: 1px;
             border-color: Palette.line;
         }
-        // "só esta ventoinha": own settings
+        // "This fan only": own settings
         if sp.own: Rectangle {
             x: parent.width - 14px;
             y: 0px;
@@ -2352,6 +2352,15 @@ export component AppWindow inherits Window {
                         color: Palette.muted;
                         font-size: 12px;
                         vertical-alignment: center;
+                    }
+                }
+                // Attribution required by the Slint Royalty-free licence.
+                HorizontalLayout {
+                    padding-left: 8px;
+                    Text {
+                        text: "Made with Slint";
+                        color: Palette.muted.with-alpha(0.6);
+                        font-size: 10px;
                     }
                 }
             }

@@ -2,13 +2,14 @@
     "KPackageStructure": "Plasma/Applet",
     "KPlugin": {
         "Id": "org.kaze.tray",
-        "Name": "kaze",
+        "Name": "Kaze",
         "Description": "Lian Li fans: profile, temperatures and speeds",
         "Icon": "temperature-normal",
         "Category": "System Information",
         "License": "MIT",
         "Version": "0.1",
-        "Authors": [{ "Name": "kadinho" }]
+        "Authors": [{ "Name": "Claudio Varandas", "Email": "cvarandas@gmail.com" }],
+        "Website": "https://github.com/ClaudioVarandas/kazeAIO"
     },
     "X-Plasma-API-Minimum-Version": "6.0",
     "X-Plasma-NotificationArea": "true",

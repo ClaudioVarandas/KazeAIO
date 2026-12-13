@@ -32,8 +32,8 @@ PlasmoidItem {
     readonly property string phase: online ? (st.phase || "running") : ""
     readonly property var profiles: online ? orderProfiles(st.profiles || []) : []
 
-    readonly property string stateText: !online ? "daemon parado"
-        : lostSensors.length ? "sensor perdido"
+    readonly property string stateText: !online ? "daemon stopped"
+        : lostSensors.length ? "sensor lost"
         : phase !== "running" ? phase
         : boosting ? "boost " + mmss(st.boost_left_s)
         : "normal"
@@ -57,10 +57,10 @@ PlasmoidItem {
         return known.concat(list.filter(p => order.indexOf(p) < 0));
     }
     function sensorLabel(n) {
-        return ({ coolant: "Líquido", cpu: "CPU", gpu: "GPU" })[n] || n;
+        return ({ coolant: "Coolant", cpu: "CPU", gpu: "GPU" })[n] || n;
     }
     function outputLabel(n) {
-        return ({ radiator: "Radiador", front: "Frente", bottom: "Baixo", rear: "Trás", pump: "Bomba" })[n] || n;
+        return ({ radiator: "Radiator", front: "Front", bottom: "Bottom", rear: "Rear", pump: "Pump" })[n] || n;
     }
     function temp(c) {
         return (c === null || c === undefined) ? "--" : Math.round(c) + "°";
@@ -90,7 +90,7 @@ PlasmoidItem {
             s = JSON.parse(data.stdout);
         } catch (e) {
             online = false;
-            offlineReason = "resposta inválida do kaze";
+            offlineReason = "invalid reply from kaze";
             return;
         }
         st = s;
@@ -151,7 +151,7 @@ PlasmoidItem {
             }
             if (source.startsWith("setsid")) return;
             if (data["exit code"] !== 0) {
-                root.lastError = (data.stderr || data.stdout || "falhou").trim().replace(/^Error: /, "");
+                root.lastError = (data.stderr || data.stdout || "failed").trim().replace(/^Error: /, "");
                 root.pendingProfile = "";
             } else {
                 root.lastError = "";
@@ -166,7 +166,7 @@ PlasmoidItem {
                                                           : PlasmaCore.Types.NeedsAttentionStatus
     toolTipMainText: online ? "kaze · " + profileLabel(profile) : "kaze"
     toolTipSubText: {
-        if (!online) return "daemon parado";
+        if (!online) return "daemon stopped";
         const t = st.sensors.map(s => sensorLabel(s.name) + " " + temp(s.celsius)).join(" · ");
         const o = st.outputs.filter(x => x.name === "radiator" || x.name === "pump")
                             .map(x => outputLabel(x.name) + " " + Math.round(x.percent || 0) + "%").join(" · ");
@@ -202,7 +202,7 @@ PlasmoidItem {
             PC3.Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: root.offlineReason || "Sem resposta do kazed."
+                text: root.offlineReason || "No reply from kazed."
             }
             PC3.Label {
                 text: "systemctl status kazed"
@@ -308,7 +308,7 @@ PlasmoidItem {
             PC3.ToolButton {
                 visible: root.online
                 icon.name: root.boosting ? "media-playback-stop" : "speedometer"
-                text: root.boosting ? "Parar boost · " + root.mmss(root.st.boost_left_s) : "Boost 10 min"
+                text: root.boosting ? "Stop boost · " + root.mmss(root.st.boost_left_s) : "Boost 10 min"
                 onClicked: root.run(root.boosting ? "boost off" : "boost 10m")
             }
             Item { Layout.fillWidth: true }
@@ -325,7 +325,7 @@ PlasmoidItem {
             PC3.ToolButton {
                 visible: root.appAvailable
                 icon.name: "window-new"
-                text: "Abrir app"
+                text: "Open app"
                 onClicked: {
                     runner.connectSource("setsid -f kaze-app");
                     root.expanded = false;

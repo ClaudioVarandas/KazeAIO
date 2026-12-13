@@ -1,13 +1,16 @@
-# Local package of kaze, built from the committed HEAD of this checkout.
-#   cd packaging/arch && makepkg -f
-# First install over a script install: sudo ./migrate-from-script.sh
+# Kaze: Lian Li fan, pump, LCD and RGB control for Linux.
+#
+#   makepkg -si                      # build the release tagged v$pkgver from GitHub
+#   makepkg -f -p PKGBUILD.local     # development: build the committed HEAD of this checkout
+#
 # Not just "kaze": the AUR has an unrelated music player by that name, and
 # AUR helpers (paru, yay) would "upgrade" a local kaze package into it.
 pkgname=kaze-aio
-pkgver=0.1.0.r67.g26524fd
+pkgver=0.1.0
 pkgrel=1
 pkgdesc="Lian Li fan, pump, LCD and RGB control daemon (Galahad II Vision, UNI FAN TL)"
 arch=(x86_64)
+url="https://github.com/ClaudioVarandas/kazeAIO"
 license=(MIT)
 depends=(gcc-libs glibc libjpeg-turbo libusb systemd-libs fontconfig
          freetype2 libxkbcommon wayland libglvnd)  # the last four: kaze-app
@@ -23,16 +26,9 @@ conflicts=(kaze)
 # makepkg LTO turns the C parts (hidapi) into GCC bitcode that rust-lld cannot link.
 options=(!lto)
 install=kaze.install
-source=("kaze::git+file://${startdir%/packaging/arch}"
+source=("kaze::git+$url.git#tag=v$pkgver"
         kaze.tmpfiles)
 sha256sums=(SKIP SKIP)
-
-pkgver() {
-  cd kaze
-  printf '%s.r%s.g%s' \
-    "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" \
-    "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
-}
 
 prepare() {
   cd kaze
@@ -74,6 +70,6 @@ package() {
   # Plasma tray widget (add it in the system tray settings: Entries → kaze).
   cp -r plasmoid/org.kaze.tray "$pkgdir/usr/share/plasma/plasmoids/"
   chmod -R u=rwX,go=rX "$pkgdir/usr/share/plasma/plasmoids/org.kaze.tray"
-  install -Dm644 README.md -t "$pkgdir/usr/share/doc/kaze/"
-  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/kaze/"
+  install -Dm644 README.md CHANGELOG.md -t "$pkgdir/usr/share/doc/$pkgname/"
+  install -Dm644 LICENSE THIRD-PARTY.md -t "$pkgdir/usr/share/licenses/$pkgname/"
 }

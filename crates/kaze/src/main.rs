@@ -163,7 +163,7 @@ fn list(json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&devices)?);
         return Ok(());
     }
-    println!("{:<9} {:<10} {:<14} {}", "KIND", "VID:PID", "USB PATH", "NAME");
+    println!("{:<9} {:<10} {:<14} NAME", "KIND", "VID:PID", "USB PATH");
     for d in &devices {
         println!(
             "{:<9} {:04x}:{:04x}  {:<14} {}",
@@ -281,7 +281,7 @@ fn identify(save: Option<std::path::PathBuf>) -> Result<()> {
             std::fs::write(dir.join(format!("port{port}-fan{fan}.jpg")), &jpeg)?;
         }
         dev.show_jpeg(&jpeg)?;
-        println!("✓ porta {port}, fan {fan}  →  ecrã [{path}] mostra \"{port}-{fan}\"");
+        println!("✓ port {port}, fan {fan}  →  screen [{path}] shows \"{port}-{fan}\"");
     }
     Ok(())
 }
@@ -329,7 +329,7 @@ fn status(json: bool) -> Result<()> {
         println!("  {:<10} {v}  {:<9} {}", s.name, raw, s.source);
     }
     println!("\nOUTPUTS");
-    println!("  {:<10} {:<9} {:>5}  {:<18} {}", "NAME", "TARGET", "%", "RPM", "CURVES (* = in control)");
+    println!("  {:<10} {:<9} {:>5}  {:<18} CURVES (* = in control)", "NAME", "TARGET", "%", "RPM");
     for o in &st.outputs {
         let target = match o.target {
             core::config::Target::TlPort { port } => format!("tl:{port}"),

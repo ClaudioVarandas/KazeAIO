@@ -1,0 +1,22 @@
+name: Hardware support
+description: Ask for a Lian Li device that Kaze does not support yet.
+labels: [hardware]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: Device (model name)
+    validations:
+      required: true
+  - type: textarea
+    id: usb
+    attributes:
+      label: USB IDs
+      description: "Output of `lsusb | grep -i -e 0416 -e 04fc -e 0cf2`"
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Does sgtaziz/lian-li-linux support it?

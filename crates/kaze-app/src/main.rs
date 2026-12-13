@@ -27,7 +27,8 @@ fn main() -> anyhow::Result<()> {
     let ui = AppWindow::new()?;
     i18n::init();
     ui.set_lang_pt(i18n::is_pt());
-    // Optional start page: kaze-app [geral|curvas|ecras|overlay|text|gauge|luzes].
+    // Optional start page or tab: kaze-app [overview|curves|screens|overlay|text|gauge|lights]
+    // (the Portuguese page names work too).
     if let Some(page) = std::env::args().nth(1) {
         ui.set_s_tab(match page.as_str() {
             "overlay" => 1,

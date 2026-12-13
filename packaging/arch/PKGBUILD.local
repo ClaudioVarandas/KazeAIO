@@ -1,0 +1,15 @@
+# Development build of the committed HEAD of this checkout:
+#   cd packaging/arch && makepkg -f -p PKGBUILD.local
+# Everything else comes from PKGBUILD. makepkg rewrites pkgver below to the
+# commit (0.1.0.r68.gabc1234); that change does not need committing.
+. "$startdir/PKGBUILD"
+pkgver=0.1.0
+source=("kaze::git+file://${startdir%/packaging/arch}"
+        kaze.tmpfiles)
+
+pkgver() {
+  cd kaze
+  printf '%s.r%s.g%s' \
+    "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" \
+    "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}

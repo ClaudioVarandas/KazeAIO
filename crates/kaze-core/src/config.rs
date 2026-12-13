@@ -122,9 +122,13 @@ pub struct ScreenCfg {
     /// Seconds per image when `images` is a directory.
     #[serde(default = "default_rotate")]
     pub rotate_s: u64,
-    /// Sensor names to print over the image (neon HUD).
+    /// Values printed as lines over the image: sensor names, or
+    /// `<output>_rpm` / `<output>_pct`.
     #[serde(default)]
     pub overlay: Vec<String>,
+    /// Look of the overlay: big number, ring, clock, position, size, colours.
+    #[serde(default, skip_serializing_if = "crate::hud::Hud::is_default")]
+    pub hud: crate::hud::Hud,
     /// LCD brightness 0..=100 (unset: leave as is).
     #[serde(default)]
     pub brightness: Option<u8>,
@@ -367,9 +371,23 @@ impl Config {
             if s.brightness.is_some_and(|b| b > 100) {
                 bail!("screen {:?}: brightness must be 0..=100", s.target);
             }
-            for name in &s.overlay {
-                if !self.sensors.contains_key(name) {
-                    bail!("screen {:?}: overlay uses unknown sensor '{name}'", s.target);
+            let h = &s.hud;
+            for name in s.overlay.iter().chain(&h.big).chain(&h.ring).chain(h.labels.keys()).chain(h.colors.keys()) {
+                if crate::hud::kind(self, name).is_none() {
+                    bail!(
+                        "screen {:?}: unknown value '{name}' (a sensor, or <output>_rpm / <output>_pct)",
+                        s.target
+                    );
+                }
+            }
+            for (name, c) in &h.colors {
+                if !crate::hud::valid_color(c) {
+                    bail!("screen {:?}: colour '{c}' for '{name}' is not #rrggbb", s.target);
+                }
+            }
+            if let (Some(lo), Some(hi)) = (h.ring_min, h.ring_max) {
+                if hi <= lo {
+                    bail!("screen {:?}: ring_max must be above ring_min", s.target);
                 }
             }
             if let ScreenTarget::FanLcd { port, fan } = s.target {
@@ -544,6 +562,23 @@ pub fn edit_screen(text: &str, screen: &ScreenCfg) -> Result<String> {
         None => {
             t.remove("brightness");
         }
+    }
+    if screen.hud.is_default() {
+        t.remove("hud");
+    } else {
+        // Serialize through toml so the inline table matches the struct.
+        let s = toml::to_string(&screen.hud).context("writing hud")?;
+        let parsed: DocumentMut = s.parse().context("re-reading hud")?;
+        let mut inline = InlineTable::new();
+        for (k, v) in parsed.iter() {
+            if let Some(v) = v.as_value() {
+                inline.insert(k, v.clone());
+            } else if let Some(tbl) = v.as_table() {
+                inline.insert(k, Value::InlineTable(tbl.clone().into_inline_table()));
+            }
+        }
+        inline.fmt();
+        t["hud"] = Item::Value(Value::InlineTable(inline));
     }
     let out = doc.to_string();
     let cfg: Config = toml::from_str(&out).context("edited config does not parse")?;
@@ -723,6 +758,10 @@ ramp_down = 2
 # images = "/var/lib/kaze/images"
 # rotate_s = 300
 # overlay = ["coolant", "cpu"]        # neon temperatures over the image
+# # Optional look; values are sensors or <output>_rpm / <output>_pct:
+# hud = { big = "coolant", ring = "coolant", clock = true, size = "medium",
+#         position = "bottom", band = true, labels = { cpu = "CPU" },
+#         colors = { cpu = "#ff3cc8" } }
 #
 # [[screen]]
 # target = { kind = "all_fan_lcds" }   # each fan gets a different image
@@ -814,6 +853,7 @@ mod tests {
             images: "/var/lib/kaze/images/a.jpg".into(),
             rotate_s: 60,
             overlay: vec!["cpu".into()],
+            hud: Default::default(),
             brightness: None,
         };
         let out = edit_screen(&base, &s).unwrap();
@@ -833,6 +873,28 @@ mod tests {
         assert!(edit_screen(&out, &s).is_err());
         s.overlay.clear();
         s.rotate_s = 1;
+        assert!(edit_screen(&out, &s).is_err());
+        s.rotate_s = 60;
+        // The overlay look round-trips, as an inline table.
+        s.overlay = vec!["cpu".into(), "pump_rpm".into()];
+        s.hud.big = Some("coolant".into());
+        s.hud.ring = Some("coolant".into());
+        s.hud.clock = true;
+        s.hud.size = crate::hud::HudSize::Large;
+        s.hud.colors.insert("cpu".into(), "#ff3cc8".into());
+        let out = edit_screen(&out, &s).unwrap();
+        assert!(out.contains("\nhud = {"), "{out}");
+        let cfg: Config = toml::from_str(&out).unwrap();
+        assert_eq!(cfg.screens[1], s);
+        // Back to defaults removes it.
+        s.hud = Default::default();
+        let out = edit_screen(&out, &s).unwrap();
+        assert!(!out.contains("\nhud ="), "{out}");
+        // Unknown values and bad colours are refused.
+        s.hud.ring = Some("pumpp_rpm".into());
+        assert!(edit_screen(&out, &s).is_err());
+        s.hud.ring = None;
+        s.hud.colors.insert("cpu".into(), "red".into());
         assert!(edit_screen(&out, &s).is_err());
     }
 

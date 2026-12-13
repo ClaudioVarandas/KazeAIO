@@ -8,6 +8,7 @@
 pub mod config;
 pub mod images;
 pub mod curve;
+pub mod hud;
 pub mod ipc;
 pub mod render;
 pub mod rgb;

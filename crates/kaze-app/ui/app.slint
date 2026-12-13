@@ -85,6 +85,13 @@ export struct Chip {
     on: bool,
 }
 
+/// One row of overlay options: a label and its chips.
+export struct HudRow {
+    key: string,
+    label: string,
+    chips: [Chip],
+}
+
 export global Palette {
     out property <color> bg: #121016;
     out property <color> panel: #17141c;
@@ -979,7 +986,8 @@ component ScreensPage inherits VerticalLayout {
     in property <bool> single;
     in property <string> single-name;
     in property <[Chip]> rotations;
-    in property <[Chip]> overlay;
+    in property <[HudRow]> hud-rows;
+    in-out property <bool> tab-overlay;
     in property <bool> set-brightness;
     in property <float> brightness;
     in property <[Thumb]> thumbs;
@@ -998,7 +1006,7 @@ component ScreensPage inherits VerticalLayout {
     callback identify();
     callback set-single(bool);
     callback pick-rotation(string);
-    callback toggle-overlay(string);
+    callback hud-pick(string, string);
     callback toggle-brightness();
     callback brightness-changed(float);
     callback pick-thumb(string);
@@ -1135,6 +1143,60 @@ component ScreensPage inherits VerticalLayout {
                     font-size: 11px;
                     wrap: word-wrap;
                 }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for t[i] in [@tr("Images"), @tr("Overlay")]: Rectangle {
+                        property <bool> on: (i == 1) == root.tab-overlay;
+                        height: 28px;
+                        width: tabl.preferred-width + 24px;
+                        border-radius: 7px;
+                        background: self.on ? #ffffff14 : tabta.has-hover ? #ffffff0a : transparent;
+                        tabl := Text {
+                            text: t;
+                            color: parent.on ? Palette.text : Palette.muted;
+                            font-size: 12px;
+                            font-weight: parent.on ? 600 : 400;
+                        }
+                        Rectangle {
+                            y: parent.height - 2px;
+                            height: 2px;
+                            width: parent.width - 16px;
+                            background: parent.on ? root.accent : transparent;
+                        }
+                        tabta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.tab-overlay = i == 1;
+                            }
+                        }
+                    }
+                }
+                if root.tab-overlay: VerticalLayout {
+                    spacing: 8px;
+                    for r in root.hud-rows: HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        Text {
+                            width: 92px;
+                            text: r.label;
+                            color: Palette.muted;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        for c in r.chips: ChipButton {
+                            text: c.label;
+                            on: c.on;
+                            accent: root.accent;
+                            clicked => {
+                                root.hud-pick(r.key, c.key);
+                            }
+                        }
+                    }
+                }
+                if !root.tab-overlay: VerticalLayout {
+                spacing: 8px;
                 FieldLabel { text: @tr("Images"); }
                 HorizontalLayout {
                     spacing: 8px;
@@ -1180,19 +1242,6 @@ component ScreensPage inherits VerticalLayout {
                         }
                     }
                 }
-                FieldLabel { text: @tr("Temperatures on the screen"); }
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    for o in root.overlay: ChipButton {
-                        text: o.label;
-                        on: o.on;
-                        accent: root.accent;
-                        clicked => {
-                            root.toggle-overlay(o.key);
-                        }
-                    }
-                }
                 FieldLabel { text: @tr("Brightness"); }
                 HorizontalLayout {
                     spacing: 10px;
@@ -1220,6 +1269,7 @@ component ScreensPage inherits VerticalLayout {
                         color: Palette.text;
                         vertical-alignment: center;
                     }
+                }
                 }
             }
         }
@@ -1725,7 +1775,8 @@ export component AppWindow inherits Window {
     in property <bool> s-single;
     in property <string> s-single-name;
     in property <[Chip]> s-rotations;
-    in property <[Chip]> s-overlay;
+    in property <[HudRow]> s-hud-rows;
+    in-out property <bool> s-tab-overlay;
     in property <bool> s-set-brightness;
     in property <float> s-brightness;
     in property <[Thumb]> s-thumbs;
@@ -1775,7 +1826,7 @@ export component AppWindow inherits Window {
     callback s-identify();
     callback s-set-single(bool);
     callback s-pick-rotation(string);
-    callback s-toggle-overlay(string);
+    callback s-hud-pick(string, string);
     callback s-toggle-brightness();
     callback s-brightness-changed(float);
     callback s-pick-thumb(string);
@@ -2090,7 +2141,8 @@ export component AppWindow inherits Window {
             single: root.s-single;
             single-name: root.s-single-name;
             rotations: root.s-rotations;
-            overlay: root.s-overlay;
+            hud-rows: root.s-hud-rows;
+            tab-overlay <=> root.s-tab-overlay;
             set-brightness: root.s-set-brightness;
             brightness: root.s-brightness;
             thumbs: root.s-thumbs;
@@ -2108,7 +2160,7 @@ export component AppWindow inherits Window {
             identify => { root.s-identify(); }
             set-single(b) => { root.s-set-single(b); }
             pick-rotation(k) => { root.s-pick-rotation(k); }
-            toggle-overlay(k) => { root.s-toggle-overlay(k); }
+            hud-pick(r, k) => { root.s-hud-pick(r, k); }
             toggle-brightness => { root.s-toggle-brightness(); }
             brightness-changed(v) => { root.s-brightness-changed(v); }
             pick-thumb(n) => { root.s-pick-thumb(n); }

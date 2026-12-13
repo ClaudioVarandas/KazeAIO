@@ -352,3 +352,39 @@ msgstr "−30 min"
 
 msgid "● = settings for that fan only"
 msgstr "● = definições só dessa ventoinha"
+
+msgid "Big + ring"
+msgstr "Grande + anel"
+
+msgid "Centre"
+msgstr "Centro"
+
+msgid "Clock"
+msgstr "Relógio"
+
+msgid "Dark backdrop"
+msgstr "Fundo escuro"
+
+msgid "Gauge"
+msgstr "Mostrador"
+
+msgid "Layout"
+msgstr "Disposição"
+
+msgid "Lines"
+msgstr "Linhas"
+
+msgid "Overlay"
+msgstr "Sobreposição"
+
+msgid "Position"
+msgstr "Posição"
+
+msgid "Speeds"
+msgstr "Velocidades"
+
+msgid "Text"
+msgstr "Texto"
+
+msgid "Top"
+msgstr "Cima"

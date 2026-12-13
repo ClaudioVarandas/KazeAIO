@@ -141,6 +141,35 @@ temperature HUD.
 3. Run `kaze reload`.
 
 Images are centre-cropped to a square. The fan screens are round, so the corners are not shown.
+
+#### What is printed over the image
+
+`overlay` lists the values printed as lines. A value is a sensor name (`coolant`, `cpu`, `gpu`)
+or an output followed by `_rpm` or `_pct` (`pump_rpm`, `pump_pct`, `radiator_rpm`).
+The optional `hud` table changes the look:
+
+```toml
+[[screen]]
+target = { kind = "aio_lcd" }
+images = "/var/lib/kaze/images"
+overlay = ["cpu", "gpu", "pump_rpm"]
+hud = { big = "coolant", ring = "coolant", clock = true, size = "medium",
+        band = true, labels = { pump_rpm = "PUMP" }, colors = { cpu = "#ff3cc8" } }
+```
+
+| key | meaning |
+|---|---|
+| `big` | value shown in large numbers at the centre; the `overlay` lines go under it, two per row |
+| `ring` | value drawn as a ring around the round edge, green → yellow → red |
+| `ring_min`, `ring_max` | ring scale (defaults: coolant 25–45°, other temperatures 30–90°, `_pct` 0–100) |
+| `position` | `top`, `center` or `bottom` (default), for the lines when there is no `big` |
+| `size` | `small`, `medium` (default) or `large` |
+| `band` | darken behind the text (default `true`) |
+| `clock` | show the time at the top |
+| `labels`, `colors` | per value: label instead of LIQ, CPU…, and colour `#rrggbb` |
+
+In the desktop app the same settings are under Screens → Overlay, with a live preview.
+
 Preview a result without touching any device:
 `kaze preview photo.jpg --size 400 --hud "GPU=48°"`.
 

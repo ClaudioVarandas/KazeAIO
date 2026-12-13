@@ -15,7 +15,7 @@ use anyhow::Result;
 use image::RgbImage;
 use kaze_core::config::{ScreenCfg, ScreenTarget};
 use kaze_core::ipc::Status;
-use kaze_core::{render, Device, Kind};
+use kaze_core::{hud, render, Device, Kind};
 use tracing::{debug, info, warn};
 
 /// AIO screen side; its device lives in the control thread.
@@ -63,7 +63,7 @@ struct Job {
     base: Option<RgbImage>,
     switched: Instant,
     sent: Option<Instant>,
-    hud: Vec<(String, String)>,
+    hud: hud::Overlay,
     brightness_applied: bool,
     /// Fan screens: the frame being streamed to it.
     jpeg: Option<Vec<u8>>,
@@ -307,7 +307,7 @@ impl Screens {
                     base: None,
                     switched: Instant::now(),
                     sent: None,
-                    hud: Vec::new(),
+                    hud: Default::default(),
                     brightness_applied: false,
                     jpeg: None,
                 });
@@ -352,10 +352,8 @@ impl Screens {
             self.open_fans();
             self.rebuild();
         }
-        let temps: BTreeMap<String, Option<f32>> = {
-            let st = self.status.lock().unwrap();
-            st.sensors.iter().map(|s| (s.name.clone(), s.celsius)).collect()
-        };
+        let values = hud::metrics(&self.status.lock().unwrap());
+        let clock = hud::local_hm();
         let mut fan_failed = false;
         for i in 0..self.jobs.len() {
             let side = self.side(self.jobs[i].dest);
@@ -391,22 +389,14 @@ impl Screens {
             }
             let Some(base) = &job.base else { continue };
 
-            let hud: Vec<(String, String)> = job
-                .cfg
-                .overlay
-                .iter()
-                .map(|n| {
-                    let v = temps.get(n).copied().flatten();
-                    (render::hud_label(n), v.map_or("--".into(), |c| format!("{c:.0}°")))
-                })
-                .collect();
+            let hud = hud::build(&job.cfg, &values, &clock);
             let changed = hud != job.hud;
             if !(job.sent.is_none() || changed || job.sent.is_some_and(|t| t.elapsed() >= RESEND)) {
                 continue;
             }
             let mut frame = base.clone();
             if let Some(font) = &self.font {
-                render::draw_hud(&mut frame, font, &hud);
+                render::draw_overlay(&mut frame, font, &hud);
             }
             let (quality, limit) = match job.dest {
                 Dest::Aio => (85, render::AIO_LCD_MAX_BYTES),

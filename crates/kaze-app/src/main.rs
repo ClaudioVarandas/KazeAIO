@@ -27,11 +27,12 @@ fn main() -> anyhow::Result<()> {
     let ui = AppWindow::new()?;
     i18n::init();
     ui.set_lang_pt(i18n::is_pt());
-    // Optional start page: kaze-app [geral|curvas|ecras|luzes].
+    // Optional start page: kaze-app [geral|curvas|ecras|overlay|luzes].
     if let Some(page) = std::env::args().nth(1) {
+        ui.set_s_tab_overlay(page == "overlay");
         ui.set_page(match page.as_str() {
             "curvas" | "curves" => 1,
-            "ecras" | "ecrãs" | "screens" => 2,
+            "ecras" | "ecrãs" | "screens" | "overlay" => 2,
             "luzes" | "lights" => 3,
             _ => 0,
         });
@@ -147,6 +148,7 @@ struct View {
     profiles: Vec<String>,
     temps: HashMap<String, f32>,
     sensor_list: Vec<(String, Option<f32>)>,
+    metrics: std::collections::BTreeMap<String, Option<f32>>,
     sensors: Vec<(String, String, Color, bool)>,
     outputs: Vec<(String, f32, String, String)>,
     lines: Vec<(Color, String)>,
@@ -180,6 +182,7 @@ impl View {
             profile: s.profile.clone().unwrap_or_default(),
             profiles,
             sensor_list: s.sensors.iter().map(|x| (x.name.clone(), x.celsius)).collect(),
+            metrics: kaze_core::hud::metrics(s),
             temps: s.sensors.iter().filter_map(|x| Some((x.name.clone(), x.celsius?))).collect(),
             sensors: s
                 .sensors
@@ -225,7 +228,7 @@ fn apply(ui: &AppWindow, view: Result<View, String>) {
     };
     ui.set_online(true);
     curves::set_live(ui, Some(v.profile.clone()).filter(|p| !p.is_empty()), v.temps);
-    screens::set_live(ui, v.sensor_list);
+    screens::set_live(ui, v.sensor_list, v.metrics);
     ui.set_profile(v.profile.into());
     ui.set_profile_labels(strings(v.profiles.iter().map(|p| profile_label(p))));
     ui.set_profiles(strings(v.profiles.into_iter()));
@@ -320,7 +323,7 @@ fn sensor_color(n: &str) -> Color {
     }
 }
 
-fn output_label(n: &str) -> String {
+pub fn output_label(n: &str) -> String {
     match n {
         "radiator" => tr("Radiator"),
         "front" => tr("Side"),

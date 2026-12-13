@@ -11,13 +11,14 @@ use std::thread;
 use std::time::SystemTime;
 
 use kaze_core::config::{ScreenCfg, ScreenTarget};
+use kaze_core::hud::{self, HudPos, HudSize, Overlay};
 use kaze_core::images::{self, Entry};
 use kaze_core::ipc::{self, Request, Response};
 use kaze_core::render::{self, Align};
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Weak};
 
 use crate::i18n::{tr, trf};
-use crate::{model, sensor_label, AppWindow, Chip, FanSpot, Msg, Thumb};
+use crate::{model, output_label, sensor_label, AppWindow, Chip, FanSpot, HudRow, Msg, Thumb};
 
 const ROTATIONS: [(u64, &str); 4] = [(60, "1 min"), (300, "5 min"), (900, "15 min"), (3600, "1 h")];
 const THUMB_PX: u32 = 216;
@@ -32,7 +33,7 @@ struct PreviewJob {
     path: PathBuf,
     mtime: Option<SystemTime>,
     side: u32,
-    hud: Vec<(String, String)>,
+    hud: Overlay,
 }
 
 /// What is selected in the case view.
@@ -68,6 +69,8 @@ struct St {
     picked: Option<String>,
     confirm_remove: bool,
     sensors: Vec<(String, Option<f32>)>,
+    /// Every value a screen can show (sensors, <output>_rpm, <output>_pct).
+    metrics: BTreeMap<String, Option<f32>>,
     busy: bool,
     message: Msg,
     preview_tx: Option<Sender<PreviewJob>>,
@@ -84,7 +87,7 @@ fn lib_dir() -> PathBuf {
 }
 
 fn default_screen(target: ScreenTarget) -> ScreenCfg {
-    ScreenCfg { target, images: lib_dir(), rotate_s: 300, overlay: Vec::new(), brightness: None }
+    ScreenCfg { target, images: lib_dir(), rotate_s: 300, overlay: Vec::new(), hud: Default::default(), brightness: None }
 }
 
 impl St {
@@ -133,6 +136,144 @@ impl St {
             self.edits.insert(t, cfg);
         }
         self.message = Msg::default();
+    }
+
+    /// Speeds offered as chips (more can be set in config.toml).
+    fn speed_keys(&self) -> Vec<String> {
+        ["pump_rpm", "pump_pct", "radiator_rpm"]
+            .into_iter()
+            .filter(|k| self.metrics.contains_key(*k))
+            .map(String::from)
+            .collect()
+    }
+
+    fn metric_label(n: &str) -> String {
+        if let Some(o) = n.strip_suffix("_rpm") {
+            format!("{} rpm", output_label(o))
+        } else if let Some(o) = n.strip_suffix("_pct") {
+            format!("{} %", output_label(o))
+        } else {
+            sensor_label(n)
+        }
+    }
+
+    /// The overlay settings as rows of chips.
+    fn hud_rows(&self, cfg: &ScreenCfg) -> Vec<HudRow> {
+        let h = &cfg.hud;
+        let chip = |key: &str, label: String, on: bool| Chip { key: key.into(), label: label.into(), on };
+        let row = |key: &str, label: String, chips: Vec<Chip>| HudRow {
+            key: key.into(),
+            label: label.into(),
+            chips: model(chips.into_iter()),
+        };
+        let gauge = h.big.is_some();
+        let mut rows = vec![row(
+            "layout",
+            tr("Layout"),
+            vec![
+                chip("lines", tr("Lines"), !gauge),
+                chip("gauge", tr("Gauge"), gauge),
+                chip("clock", tr("Clock"), h.clock),
+            ],
+        )];
+        if gauge {
+            rows.push(row(
+                "main",
+                tr("Big + ring"),
+                self.sensors.iter().map(|(n, _)| chip(n, sensor_label(n), h.big.as_ref() == Some(n))).collect(),
+            ));
+        } else {
+            rows.push(row(
+                "position",
+                tr("Position"),
+                [(HudPos::Top, "top", tr("Top")), (HudPos::Center, "center", tr("Centre")), (HudPos::Bottom, "bottom", tr("Bottom"))]
+                    .into_iter()
+                    .map(|(p, k, l)| chip(k, l, h.position == p))
+                    .collect(),
+            ));
+        }
+        let shown = |n: &String| cfg.overlay.contains(n);
+        rows.push(row(
+            "values",
+            tr("Temperatures"),
+            self.sensors.iter().map(|(n, _)| chip(n, sensor_label(n), shown(n))).collect(),
+        ));
+        let speeds = self.speed_keys();
+        if !speeds.is_empty() {
+            rows.push(row("values", tr("Speeds"), speeds.iter().map(|n| chip(n, Self::metric_label(n), shown(n))).collect()));
+        }
+        rows.push(row(
+            "text",
+            tr("Text"),
+            vec![
+                chip("small", "S".into(), h.size == HudSize::Small),
+                chip("medium", "M".into(), h.size == HudSize::Medium),
+                chip("large", "L".into(), h.size == HudSize::Large),
+                chip("band", tr("Dark backdrop"), h.band),
+            ],
+        ));
+        rows
+    }
+
+    fn hud_pick(&mut self, row: &str, key: &str) {
+        let order: Vec<String> = self.sensors.iter().map(|(n, _)| n.clone()).chain(self.speed_keys()).collect();
+        let first_sensor = self.sensors.first().map(|(n, _)| n.clone());
+        self.change(|c| {
+            let h = &mut c.hud;
+            match (row, key) {
+                ("layout", "lines") => {
+                    if let Some(main) = h.big.take() {
+                        if !c.overlay.contains(&main) {
+                            c.overlay.insert(0, main);
+                        }
+                    }
+                    h.ring = None;
+                }
+                ("layout", "gauge") if h.big.is_none() => {
+                    let main = c
+                        .overlay
+                        .iter()
+                        .find(|n| !n.ends_with("_rpm") && !n.ends_with("_pct"))
+                        .cloned()
+                        .or(first_sensor);
+                    if let Some(main) = main {
+                        c.overlay.retain(|n| *n != main);
+                        h.ring = Some(main.clone());
+                        h.big = Some(main);
+                    }
+                }
+                ("layout", "clock") => h.clock = !h.clock,
+                ("main", k) => {
+                    c.overlay.retain(|n| n != k);
+                    h.big = Some(k.into());
+                    h.ring = Some(k.into());
+                }
+                ("position", k) => {
+                    h.position = match k {
+                        "top" => HudPos::Top,
+                        "center" => HudPos::Center,
+                        _ => HudPos::Bottom,
+                    }
+                }
+                ("values", k) => {
+                    if let Some(i) = c.overlay.iter().position(|n| n == k) {
+                        c.overlay.remove(i);
+                    } else {
+                        c.overlay.push(k.into());
+                        c.overlay.sort_by_key(|n| order.iter().position(|o| o == n).unwrap_or(99));
+                    }
+                }
+                ("text", "band") => h.band = !h.band,
+                ("text", k) => {
+                    h.size = match k {
+                        "small" => HudSize::Small,
+                        "large" => HudSize::Large,
+                        _ => HudSize::Medium,
+                    }
+                }
+                _ => {}
+            }
+        });
     }
 
     fn change(&mut self, f: impl FnOnce(&mut ScreenCfg)) {
@@ -251,20 +392,7 @@ pub fn init(ui: &AppWindow) {
         })
     });
     let w = ui.as_weak();
-    ui.on_s_toggle_overlay(move |k| {
-        edit(&w, |s| {
-            let order: Vec<String> = s.sensors.iter().map(|(n, _)| n.clone()).collect();
-            s.change(|c| {
-                let k = k.to_string();
-                if let Some(i) = c.overlay.iter().position(|n| *n == k) {
-                    c.overlay.remove(i);
-                } else {
-                    c.overlay.push(k);
-                    c.overlay.sort_by_key(|n| order.iter().position(|o| o == n).unwrap_or(99));
-                }
-            });
-        })
-    });
+    ui.on_s_hud_pick(move |row, key| edit(&w, |s| s.hud_pick(&row, &key)));
     let w = ui.as_weak();
     ui.on_s_toggle_brightness(move || {
         edit(&w, |s| s.change(|c| c.brightness = if c.brightness.is_some() { None } else { Some(100) }))
@@ -442,8 +570,11 @@ pub fn set_saved(ui: &AppWindow, screens: Vec<ScreenCfg>) {
     refresh(ui);
 }
 
-pub fn set_live(ui: &AppWindow, sensors: Vec<(String, Option<f32>)>) {
-    ST.with_borrow_mut(|s| s.sensors = sensors);
+pub fn set_live(ui: &AppWindow, sensors: Vec<(String, Option<f32>)>, metrics: BTreeMap<String, Option<f32>>) {
+    ST.with_borrow_mut(|s| {
+        s.sensors = sensors;
+        s.metrics = metrics;
+    });
     refresh(ui);
 }
 
@@ -552,7 +683,7 @@ fn preview_worker(rx: Receiver<PreviewJob>, w: Weak<AppWindow>) {
         }
         let px = render::load_square(&job.path, job.side).ok().map(|mut img| {
             if let Some(font) = FONT.get_or_init(|| render::load_font().ok()) {
-                render::draw_hud(&mut img, font, &job.hud);
+                render::draw_overlay(&mut img, font, &job.hud);
             }
             Pixels::clone_from_slice(img.as_raw(), img.width(), img.height())
         });
@@ -677,11 +808,7 @@ pub fn refresh(ui: &AppWindow) {
             label: (*l).into(),
             on: cfg.rotate_s == *v,
         })));
-        ui.set_s_overlay(model(s.sensors.iter().map(|(n, _)| Chip {
-            key: n.clone().into(),
-            label: sensor_label(n).into(),
-            on: cfg.overlay.contains(n),
-        })));
+        ui.set_s_hud_rows(model(s.hud_rows(&cfg).into_iter()));
         ui.set_s_set_brightness(cfg.brightness.is_some());
         ui.set_s_brightness(cfg.brightness.unwrap_or(100) as f32);
 
@@ -701,14 +828,7 @@ pub fn refresh(ui: &AppWindow) {
         };
         let path = shown.as_ref().map(|n| lib_dir().join(n));
         let side = if s.sel == Sel::Aio { 480 } else { 400 };
-        let hud: Vec<(String, String)> = cfg
-            .overlay
-            .iter()
-            .map(|n| {
-                let v = s.sensors.iter().find(|(m, _)| m == n).and_then(|(_, v)| *v);
-                (render::hud_label(n), v.map_or("--".into(), |c| format!("{c:.0}°")))
-            })
-            .collect();
+        let hud = hud::build(&cfg, &s.metrics, &hud::local_hm());
         let caption = match (&shown, &single) {
             (None, _) => tr("the library is empty"),
             (Some(_), Some(_)) => tr("as it shows on the screen"),

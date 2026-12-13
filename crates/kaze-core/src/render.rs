@@ -7,6 +7,8 @@ use anyhow::{anyhow, Context, Result};
 use image::{Rgb, RgbImage};
 use imageproc::drawing::{draw_filled_circle_mut, draw_text_mut, text_size};
 
+use crate::hud::{HudPos, HudSize, Line, Overlay};
+
 /// A bold sans font: ask fontconfig, then try common paths.
 pub fn load_font() -> Result<FontVec> {
     let mut candidates = Vec::new();
@@ -172,51 +174,154 @@ pub fn list_images(path: &std::path::Path) -> Vec<std::path::PathBuf> {
 
 /// Short HUD label for a sensor name.
 pub fn hud_label(name: &str) -> String {
-    match name {
-        "coolant" => "LIQ".into(),
-        n => n.chars().take(4).collect::<String>().to_uppercase(),
-    }
+    crate::hud::label(name)
 }
 
-const NEON_CYAN: Rgb<u8> = Rgb([0, 240, 255]);
-const NEON_PINK: Rgb<u8> = Rgb([255, 40, 200]);
-
-/// Neon HUD lines (label, value) drawn over the lower part of the image,
-/// kept inside the inscribed circle so round screens show all of it.
+/// Neon HUD lines (label, value) over the lower part of the image.
 pub fn draw_hud(img: &mut RgbImage, font: &FontVec, lines: &[(String, String)]) {
-    if lines.is_empty() {
-        return;
-    }
-    let (w, h) = (img.width(), img.height());
-    let s = h as f32;
-    let line_h = (s * 0.13) as i32;
-    let total = line_h * lines.len() as i32;
-    let top = (s * 0.80) as i32 - total;
+    draw_overlay(img, font, &Overlay::lines(lines));
+}
 
-    // Darken a band behind the text for legibility.
-    let band_top = (top - line_h / 4).max(0) as u32;
-    let band_bot = ((top + total + line_h / 4) as u32).min(h);
-    for y in band_top..band_bot {
+fn rgb(c: [u8; 3]) -> Rgb<u8> {
+    Rgb(c)
+}
+
+/// Multiply rows `y0..y1` (or the whole image) by `k`.
+fn darken(img: &mut RgbImage, y0: u32, y1: u32, k: f32) {
+    let w = img.width();
+    for y in y0..y1.min(img.height()) {
         for x in 0..w {
-            let p = img.get_pixel_mut(x, y);
-            for c in &mut p.0 {
-                *c = (*c as u16 * 2 / 5) as u8;
+            for c in &mut img.get_pixel_mut(x, y).0 {
+                *c = (*c as f32 * k) as u8;
             }
         }
     }
+}
 
-    // Glow: text on a black layer, blurred, added onto the image; then crisp text.
-    let mut glow = RgbImage::new(w, h);
-    let place = |i: usize, value: &str| {
-        let scale = PxScale::from(s * 0.11);
-        let (tw, _) = text_size(scale, font, value);
-        ((w as i32 - tw as i32) / 2, top + i as i32 * line_h, scale)
+/// Text centred horizontally on `cx`, roughly vertically on `cy`.
+fn text_at(img: &mut RgbImage, font: &FontVec, px: f32, cx: f32, cy: f32, text: &str, color: Rgb<u8>) {
+    let scale = PxScale::from(px);
+    let (w, _) = text_size(scale, font, text);
+    // draw_text_mut's y is the top of the line box.
+    draw_text_mut(img, color, (cx - w as f32 / 2.0) as i32, (cy - px * 0.5) as i32, scale, font, text);
+}
+
+/// A 300° ring around the round screen (gap at the bottom), filled `fill` %.
+fn draw_ring(img: &mut RgbImage, glow: &mut RgbImage, fill: u8, color: [u8; 3]) {
+    let (w, h) = (img.width(), img.height());
+    let s = h.min(w) as f32;
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    let r_out = s * 0.485;
+    let th = s * 0.042;
+    let mid = r_out - th / 2.0;
+    const START: f32 = 120.0;
+    const SPAN: f32 = 300.0;
+    let end = SPAN * fill as f32 / 100.0;
+    for y in 0..h {
+        for x in 0..w {
+            let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+            let d = (dx * dx + dy * dy).sqrt();
+            let cover = (th / 2.0 - (d - mid).abs() + 0.5).clamp(0.0, 1.0);
+            if cover <= 0.0 {
+                continue;
+            }
+            let t = (dy.atan2(dx).to_degrees() - START).rem_euclid(360.0);
+            if t > SPAN {
+                continue;
+            }
+            let filled = fill > 0 && t <= end;
+            let (col, a) = if filled { (color, 0.95 * cover) } else { ([255, 255, 255], 0.24 * cover) };
+            let p = img.get_pixel_mut(x, y);
+            for i in 0..3 {
+                p.0[i] = (p.0[i] as f32 * (1.0 - a) + col[i] as f32 * a) as u8;
+            }
+            if filled {
+                let g = glow.get_pixel_mut(x, y);
+                for i in 0..3 {
+                    g.0[i] = (col[i] as f32 * cover) as u8;
+                }
+            }
+        }
+    }
+}
+
+/// Draw a screen's overlay: optional ring, clock, big number and lines,
+/// with a neon glow, kept inside the inscribed circle (and the ring).
+pub fn draw_overlay(img: &mut RgbImage, font: &FontVec, o: &Overlay) {
+    if o.is_empty() {
+        return;
+    }
+    let (w, h) = (img.width(), img.height());
+    let s = h.min(w) as f32;
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    let px = s * match o.size {
+        HudSize::Small => 0.085,
+        HudSize::Medium => 0.11,
+        HudSize::Large => 0.135,
     };
-    for (i, (label, value)) in lines.iter().enumerate() {
-        let text = format!("{label} {value}");
-        let (x, y, scale) = place(i, &text);
-        let color = if i % 2 == 0 { NEON_CYAN } else { NEON_PINK };
-        draw_text_mut(&mut glow, color, x, y, scale, font, &text);
+    // Room to stay in: inside the ring if there is one.
+    let r_free = if o.ring.is_some() { s * 0.43 } else { s * 0.48 };
+    let width = |p: f32, t: &str| text_size(PxScale::from(p), font, t).0 as f32;
+    // Shrink `p` until a row `row_w(p)` wide fits the circle at height `y`.
+    let fit = |p: f32, y: f32, row_w: &dyn Fn(f32) -> f32| {
+        let dy = (y - cy).abs() + p * 0.4;
+        let room = 2.0 * (r_free * r_free - dy * dy).max(0.0).sqrt() * 0.94;
+        let rw = row_w(p);
+        if rw > room && rw > 0.0 { p * room / rw } else { p }
+    };
+
+    // Each text: (size, centre x, centre y, text, colour).
+    let mut texts: Vec<(f32, f32, f32, String, [u8; 3])> = Vec::new();
+    let row = |texts: &mut Vec<(f32, f32, f32, String, [u8; 3])>, p: f32, y: f32, items: &[&Line]| {
+        let strs: Vec<String> = items.iter().map(|l| format!("{} {}", l.label, l.value)).collect();
+        let row_w = |p: f32| strs.iter().map(|t| width(p, t)).sum::<f32>() + p * 0.8 * (strs.len() as f32 - 1.0);
+        let p = fit(p, y, &row_w);
+        let mut x = cx - row_w(p) / 2.0;
+        for (t, l) in strs.into_iter().zip(items) {
+            let tw = width(p, &t);
+            texts.push((p, x + tw / 2.0, y, t, l.color));
+            x += tw + p * 0.8;
+        }
+    };
+    if let Some(c) = &o.clock {
+        texts.push((s * 0.07, cx, s * 0.15, c.clone(), [235, 235, 245]));
+    }
+    if let Some(b) = &o.big {
+        if o.band {
+            darken(img, 0, h, 0.55);
+        }
+        texts.push((s * 0.065, cx, s * 0.31, b.label.clone(), b.color));
+        texts.push((s * 0.25, cx, s * 0.47, b.value.clone(), b.color));
+        // The other values in rows of two under the big number.
+        let lpx = px * 0.72;
+        for (r, pair) in o.lines.chunks(2).enumerate() {
+            let items: Vec<&Line> = pair.iter().collect();
+            row(&mut texts, lpx, s * 0.645 + r as f32 * lpx * 1.3, &items);
+        }
+    } else if !o.lines.is_empty() {
+        let line_h = px * 1.18;
+        let total = line_h * o.lines.len() as f32;
+        let top = match o.position {
+            HudPos::Top => s * if o.clock.is_some() { 0.24 } else { 0.18 },
+            HudPos::Center => s * 0.5 - total / 2.0,
+            HudPos::Bottom => s * 0.80 - total,
+        };
+        if o.band {
+            let y0 = (top - line_h * 0.2).max(0.0) as u32;
+            darken(img, y0, (top + total + line_h * 0.2) as u32, 0.4);
+        }
+        for (i, l) in o.lines.iter().enumerate() {
+            row(&mut texts, px, top + line_h * (i as f32 + 0.5), &[l]);
+        }
+    }
+
+    // Glow: ring and text on a black layer, blurred, added onto the image.
+    let mut glow = RgbImage::new(w, h);
+    if let Some((fill, color)) = o.ring {
+        draw_ring(img, &mut glow, fill, color);
+    }
+    for (p, x, y, t, c) in &texts {
+        text_at(&mut glow, font, *p, *x, *y, t, rgb(*c));
     }
     let blurred = imageproc::filter::gaussian_blur_f32(&glow, s * 0.012);
     for (p, g) in img.pixels_mut().zip(blurred.pixels()) {
@@ -224,14 +329,10 @@ pub fn draw_hud(img: &mut RgbImage, font: &FontVec, lines: &[(String, String)]) 
             *c = c.saturating_add(gc);
         }
     }
-    for (i, (label, value)) in lines.iter().enumerate() {
-        let text = format!("{label} {value}");
-        let (x, y, scale) = place(i, &text);
-        let color = if i % 2 == 0 { NEON_CYAN } else { NEON_PINK };
-        draw_text_mut(img, Rgb([255, 255, 255]), x, y, scale, font, &text);
-        // thin coloured edge
-        draw_text_mut(img, color, x + 1, y + 1, scale, font, &text);
-        draw_text_mut(img, Rgb([255, 255, 255]), x, y, scale, font, &text);
+    // Crisp text with a thin coloured edge.
+    for (p, x, y, t, c) in &texts {
+        text_at(img, font, *p, *x + 1.0, *y + 1.0, t, rgb(*c));
+        text_at(img, font, *p, *x, *y, t, Rgb([255, 255, 255]));
     }
 }
 

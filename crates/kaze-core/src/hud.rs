@@ -51,6 +51,18 @@ pub struct Hud {
     pub band: bool,
     /// Show the time (HH:MM) at the top.
     pub clock: bool,
+    /// Font family as fontconfig knows it (`fc-list : family`), e.g. "Hack"
+    /// or "Noto Sans:bold". Bold is added when no style is given. Unset: the
+    /// default bold sans. Must be installed system-wide (/usr/share/fonts).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    /// Fill colour of the text, "#rrggbb" (default white). `colors` sets
+    /// each value's glow and edge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_color: Option<String>,
+    /// Fixed ring colour, "#rrggbb" (default: green → yellow → red).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ring_color: Option<String>,
     /// Label per metric, replacing LIQ, CPU, PUMP…
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub labels: BTreeMap<String, String>,
@@ -70,6 +82,9 @@ impl Default for Hud {
             size: HudSize::Medium,
             band: true,
             clock: false,
+            font: None,
+            text_color: None,
+            ring_color: None,
             labels: BTreeMap::new(),
             colors: BTreeMap::new(),
         }
@@ -192,7 +207,7 @@ pub struct Line {
 }
 
 /// A screen's overlay, ready to draw. Compare two to know if a redraw is due.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Overlay {
     pub lines: Vec<Line>,
     pub big: Option<Line>,
@@ -202,6 +217,26 @@ pub struct Overlay {
     pub position: HudPos,
     pub size: HudSize,
     pub band: bool,
+    /// Font family (None: the default).
+    pub font: Option<String>,
+    /// Fill colour of the text.
+    pub text: [u8; 3],
+}
+
+impl Default for Overlay {
+    fn default() -> Self {
+        Self {
+            lines: Vec::new(),
+            big: None,
+            ring: None,
+            clock: None,
+            position: HudPos::default(),
+            size: HudSize::default(),
+            band: true,
+            font: None,
+            text: [255, 255, 255],
+        }
+    }
 }
 
 impl Overlay {
@@ -236,7 +271,8 @@ pub fn build(cfg: &ScreenCfg, values: &BTreeMap<String, Option<f32>>, clock: &st
         let (lo0, hi0) = ring_range(n);
         let (lo, hi) = (h.ring_min.unwrap_or(lo0), h.ring_max.unwrap_or(hi0));
         let f = val(n).map_or(0.0, |v| ((v - lo) / (hi - lo).max(0.001)).clamp(0.0, 1.0));
-        ((f * 100.0).round() as u8, heat(f))
+        let color = h.ring_color.as_deref().and_then(parse_hex).unwrap_or_else(|| heat(f));
+        ((f * 100.0).round() as u8, color)
     });
     Overlay {
         lines: cfg.overlay.iter().enumerate().map(|(i, n)| line(n, i)).collect(),
@@ -246,6 +282,8 @@ pub fn build(cfg: &ScreenCfg, values: &BTreeMap<String, Option<f32>>, clock: &st
         position: h.position,
         size: h.size,
         band: h.band,
+        font: h.font.clone(),
+        text: h.text_color.as_deref().and_then(parse_hex).unwrap_or([255, 255, 255]),
     }
 }
 

@@ -385,6 +385,16 @@ impl Config {
                     bail!("screen {:?}: colour '{c}' for '{name}' is not #rrggbb", s.target);
                 }
             }
+            for (what, c) in [("text_color", &h.text_color), ("ring_color", &h.ring_color)] {
+                if let Some(c) = c {
+                    if !crate::hud::valid_color(c) {
+                        bail!("screen {:?}: {what} '{c}' is not #rrggbb", s.target);
+                    }
+                }
+            }
+            if h.font.as_deref().is_some_and(|f| f.trim().is_empty()) {
+                bail!("screen {:?}: font is empty", s.target);
+            }
             if let (Some(lo), Some(hi)) = (h.ring_min, h.ring_max) {
                 if hi <= lo {
                     bail!("screen {:?}: ring_max must be above ring_min", s.target);
@@ -761,7 +771,8 @@ ramp_down = 2
 # # Optional look; values are sensors or <output>_rpm / <output>_pct:
 # hud = { big = "coolant", ring = "coolant", clock = true, size = "medium",
 #         position = "bottom", band = true, labels = { cpu = "CPU" },
-#         colors = { cpu = "#ff3cc8" } }
+#         colors = { cpu = "#ff3cc8" }, font = "Hack", text_color = "#ffffff",
+#         ring_color = "#00f0ff" }
 #
 # [[screen]]
 # target = { kind = "all_fan_lcds" }   # each fan gets a different image

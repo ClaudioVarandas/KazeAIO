@@ -35,6 +35,40 @@ pub fn load_font() -> Result<FontVec> {
     Err(anyhow!("no usable bold font found (install ttf-dejavu)"))
 }
 
+/// A font by fontconfig family ("Hack", "Noto Sans:bold"), bold unless a
+/// style is given. Cached; None (and a warning once) if it is not installed.
+pub fn named_font(family: &str) -> Option<std::sync::Arc<FontVec>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    static CACHE: Mutex<Option<HashMap<String, Option<Arc<FontVec>>>>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap();
+    let cache = cache.get_or_insert_with(HashMap::new);
+    if let Some(f) = cache.get(family) {
+        return f.clone();
+    }
+    let pattern = if family.contains(':') { family.to_string() } else { format!("{family}:bold") };
+    let want = family.split(':').next().unwrap_or(family).trim().to_lowercase();
+    let font = Command::new("fc-match")
+        .args(["-f", "%{family}\n%{file}", &pattern])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            let out = String::from_utf8_lossy(&o.stdout).into_owned();
+            let (fam, file) = out.split_once('\n')?;
+            // fc-match always answers; only accept the family asked for.
+            fam.to_lowercase().split(',').any(|f| f.trim() == want).then(|| file.to_string())
+        })
+        .and_then(|file| std::fs::read(file).ok())
+        .and_then(|bytes| FontVec::try_from_vec(bytes).ok())
+        .map(Arc::new);
+    if font.is_none() {
+        tracing::warn!("font '{family}' not found (install it under /usr/share/fonts); using the default");
+    }
+    cache.insert(family.to_string(), font.clone());
+    font
+}
+
 /// Distinct, high-contrast colour per controller port.
 fn port_color(port: u8) -> Rgb<u8> {
     match port {
@@ -251,6 +285,8 @@ pub fn draw_overlay(img: &mut RgbImage, font: &FontVec, o: &Overlay) {
     if o.is_empty() {
         return;
     }
+    let custom = o.font.as_deref().and_then(named_font);
+    let font: &FontVec = custom.as_deref().unwrap_or(font);
     let (w, h) = (img.width(), img.height());
     let s = h.min(w) as f32;
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
@@ -332,7 +368,7 @@ pub fn draw_overlay(img: &mut RgbImage, font: &FontVec, o: &Overlay) {
     // Crisp text with a thin coloured edge.
     for (p, x, y, t, c) in &texts {
         text_at(img, font, *p, *x + 1.0, *y + 1.0, t, rgb(*c));
-        text_at(img, font, *p, *x, *y, t, Rgb([255, 255, 255]));
+        text_at(img, font, *p, *x, *y, t, rgb(o.text));
     }
 }
 

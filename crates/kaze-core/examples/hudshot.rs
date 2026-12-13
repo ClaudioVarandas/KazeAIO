@@ -3,6 +3,9 @@ use std::collections::BTreeMap;
 
 use kaze_core::{config::ScreenCfg, hud, render};
 
+const BASE: &str = r#"overlay = ["cpu", "gpu", "pump_rpm", "pump_pct"]
+hud = { big = "coolant", ring = "coolant""#;
+
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let font = render::load_font()?;
@@ -17,17 +20,18 @@ fn main() -> anyhow::Result<()> {
     .into_iter()
     .map(|(k, v)| (k.to_string(), Some(v)))
     .collect();
+    // The user's pump setup, then font and colour variations.
     let samples = [
-        ("classic", r#"overlay = ["coolant", "cpu", "gpu"]"#),
-        ("gauge", r#"overlay = ["cpu", "gpu"]
-hud = { big = "coolant", ring = "coolant", clock = true }"#),
-        ("gauge-rpm", r#"overlay = ["cpu", "gpu", "pump_rpm", "radiator_rpm"]
-hud = { big = "coolant", ring = "cpu", size = "large" }"#),
-        ("top-small", r#"overlay = ["coolant", "pump_rpm"]
-hud = { position = "top", size = "small", clock = true, band = false }"#),
+        ("now", "}"),
+        ("hack", ", font = \"Hack\" }"),
+        ("cantarell-cyan", ", font = \"Cantarell\", ring_color = \"#00f0ff\", colors = { coolant = \"#00f0ff\", cpu = \"#00f0ff\", gpu = \"#00f0ff\", pump_rpm = \"#00f0ff\", pump_pct = \"#00f0ff\" } }"),
+        ("liberation-pink", ", font = \"Liberation Sans\", text_color = \"#ffe6f6\", ring_color = \"#ff28c8\", colors = { coolant = \"#ff28c8\" } }"),
+        ("missing-font", ", font = \"Orbitron\" }"),
     ];
     for (name, extra) in samples {
-        let cfg: ScreenCfg = toml::from_str(&format!("target = {{ kind = \"aio_lcd\" }}\nimages = \"/x\"\n{extra}"))?;
+        let cfg: ScreenCfg = toml::from_str(&format!(
+            "target = {{ kind = \"aio_lcd\" }}\nimages = \"/x\"\n{BASE}{extra}"
+        ))?;
         let mut img = render::load_square(std::path::Path::new(&args[1]), 480)?;
         let t = std::time::Instant::now();
         render::draw_overlay(&mut img, &font, &hud::build(&cfg, &values, "21:07"));

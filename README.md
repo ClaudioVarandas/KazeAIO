@@ -166,7 +166,10 @@ hud = { big = "coolant", ring = "coolant", clock = true, size = "medium",
 | `size` | `small`, `medium` (default) or `large` |
 | `band` | darken behind the text (default `true`) |
 | `clock` | show the time at the top |
-| `labels`, `colors` | per value: label instead of LIQ, CPU…, and colour `#rrggbb` |
+| `labels`, `colors` | per value: label instead of LIQ, CPU…, and glow colour `#rrggbb` (also the big number's) |
+| `font` | a font family from `fc-list : family`, e.g. `"Hack"` (bold unless you add a style: `"Hack:regular"`). It must be installed system-wide (`/usr/share/fonts`): kazed cannot read your home folder. Unknown fonts fall back to the default, with a warning in the log |
+| `text_color` | fill colour of all the text (default white) |
+| `ring_color` | one fixed colour for the ring instead of green → yellow → red |
 
 In the desktop app the same settings are under Screens → Overlay, with a live preview.
 

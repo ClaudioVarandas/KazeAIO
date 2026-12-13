@@ -85,6 +85,14 @@ export struct Chip {
     on: bool,
 }
 
+/// Warning and critical thresholds of one value, as shown.
+export struct LevelRow {
+    key: string,
+    label: string,
+    warn: string,
+    crit: string,
+}
+
 /// One row of overlay options: a label and its chips.
 export struct HudRow {
     key: string,
@@ -973,6 +981,131 @@ component CaseView inherits Rectangle {
     }
 }
 
+/// A row label in the overlay tabs.
+component RowLabel inherits Text {
+    width: 92px;
+    color: Palette.muted;
+    font-size: 12px;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+/// A round colour swatch.
+component Dot inherits Rectangle {
+    in property <brush> fill;
+    in property <bool> on;
+    in property <color> ring: #ffffff;
+    callback clicked;
+    width: 28px;
+    height: 30px;
+    Rectangle {
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: root.fill;
+        border-width: root.on ? 3px : 1px;
+        border-color: root.on ? root.ring : #ffffff30;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+/// A row of swatches, optionally led by an "Auto" gradient swatch.
+component SwatchLine inherits HorizontalLayout {
+    in property <string> label;
+    in property <[Swatch]> items;
+    in property <bool> auto;
+    in property <bool> auto-on;
+    in property <color> ring: #ffffff;
+    callback pick(string);
+    spacing: 2px;
+    alignment: start;
+    RowLabel {
+        text: root.label;
+    }
+    if root.auto: Dot {
+        fill: @linear-gradient(135deg, #00f0ff 0%, #3dff8a 35%, #ffd400 65%, #ff28c8 100%);
+        on: root.auto-on;
+        ring: root.ring;
+        clicked => {
+            root.pick("");
+        }
+    }
+    for c in root.items: Dot {
+        fill: c.color;
+        on: c.on;
+        ring: root.ring;
+        clicked => {
+            root.pick(c.key);
+        }
+    }
+}
+
+component StepButton inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    background: sta.pressed ? #ffffff24 : sta.has-hover ? #ffffff16 : #ffffff0a;
+    border-width: 1px;
+    border-color: Palette.line;
+    Text {
+        text: root.text;
+        color: Palette.text;
+        font-size: 14px;
+    }
+    sta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+/// − value + for one threshold, with a coloured dot.
+component Stepper inherits HorizontalLayout {
+    in property <string> value;
+    in property <color> tint;
+    callback step(int);
+    spacing: 4px;
+    alignment: start;
+    Rectangle {
+        width: 10px;
+        Rectangle {
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background: root.tint;
+        }
+    }
+    StepButton {
+        text: "−";
+        clicked => {
+            root.step(-1);
+        }
+    }
+    Text {
+        width: 56px;
+        text: root.value;
+        color: Palette.text;
+        font-size: 13px;
+        font-weight: 600;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    StepButton {
+        text: "+";
+        clicked => {
+            root.step(1);
+        }
+    }
+}
+
 component ScreensPage inherits VerticalLayout {
     in property <[FanSpot]> spots;
     in property <string> title;
@@ -994,7 +1127,13 @@ component ScreensPage inherits VerticalLayout {
     in property <int> font-index;
     in property <bool> accent-auto;
     in property <[Swatch]> accents;
-    in property <[Swatch]> text-colors;
+    in property <[Swatch]> label-colors;
+    in property <[Swatch]> value-colors;
+    in property <[HudRow]> gauge-rows;
+    in property <[LevelRow]> level-rows;
+    in property <bool> ring-auto;
+    in property <[Swatch]> ring-colors;
+    in property <string> gauge-note;
     in property <bool> set-brightness;
     in property <float> brightness;
     in property <[Thumb]> thumbs;
@@ -1016,7 +1155,8 @@ component ScreensPage inherits VerticalLayout {
     callback hud-pick(string, string);
     callback pick-font(int);
     callback pick-accent(string);
-    callback pick-text-color(string);
+    callback pick-color(string, string);
+    callback level-step(string, int, int);
     callback toggle-brightness();
     callback brightness-changed(float);
     callback pick-thumb(string);
@@ -1158,7 +1298,7 @@ component ScreensPage inherits VerticalLayout {
                 HorizontalLayout {
                     spacing: 6px;
                     alignment: start;
-                    for t[i] in [@tr("Images"), @tr("Overlay"), @tr("Style")]: Rectangle {
+                    for t[i] in [@tr("Images"), @tr("Overlay"), @tr("Text"), @tr("Gauge")]: Rectangle {
                         property <bool> on: i == root.tab;
                         height: 28px;
                         width: tabl.preferred-width + 24px;
@@ -1212,13 +1352,8 @@ component ScreensPage inherits VerticalLayout {
                     for r in root.style-rows: HorizontalLayout {
                         spacing: 6px;
                         alignment: start;
-                        Text {
-                            width: 92px;
+                        RowLabel {
                             text: r.label;
-                            color: Palette.muted;
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            overflow: elide;
                         }
                         for c in r.chips: ChipButton {
                             text: c.label;
@@ -1232,12 +1367,8 @@ component ScreensPage inherits VerticalLayout {
                     HorizontalLayout {
                         spacing: 6px;
                         alignment: start;
-                        Text {
-                            width: 92px;
+                        RowLabel {
                             text: @tr("Font");
-                            color: Palette.muted;
-                            font-size: 12px;
-                            vertical-alignment: center;
                         }
                         ComboBox {
                             width: 220px;
@@ -1248,82 +1379,94 @@ component ScreensPage inherits VerticalLayout {
                             }
                         }
                     }
-                    HorizontalLayout {
-                        spacing: 2px;
+                    SwatchLine {
+                        label: @tr("Labels");
+                        items: root.label-colors;
+                        ring: root.accent;
+                        pick(k) => {
+                            root.pick-color("label", k);
+                        }
+                    }
+                    SwatchLine {
+                        label: @tr("Numbers");
+                        items: root.value-colors;
+                        ring: root.accent;
+                        pick(k) => {
+                            root.pick-color("value", k);
+                        }
+                    }
+                    SwatchLine {
+                        label: @tr("Glow");
+                        items: root.accents;
+                        auto: true;
+                        auto-on: root.accent-auto;
+                        pick(k) => {
+                            root.pick-accent(k);
+                        }
+                    }
+                }
+                if root.tab == 3: VerticalLayout {
+                    spacing: 6px;
+                    if root.gauge-note != "": Text {
+                        text: root.gauge-note;
+                        color: Palette.muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    for r in root.gauge-rows: HorizontalLayout {
+                        spacing: 6px;
                         alignment: start;
-                        Text {
-                            width: 92px;
-                            text: @tr("Glow and ring");
-                            color: Palette.muted;
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            overflow: elide;
+                        RowLabel {
+                            text: r.label;
                         }
-                        // Auto: alternating neon, green-to-red ring.
-                        Rectangle {
-                            width: 28px;
-                            height: 30px;
-                            Rectangle {
-                                width: 22px;
-                                height: 22px;
-                                border-radius: 11px;
-                                background: @linear-gradient(135deg, #00f0ff 0%, #3dff8a 35%, #ffd400 65%, #ff28c8 100%);
-                                border-width: root.accent-auto ? 3px : 1px;
-                                border-color: root.accent-auto ? #ffffff : #ffffff30;
-                            }
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    root.pick-accent("");
-                                }
-                            }
-                        }
-                        for c in root.accents: Rectangle {
-                            width: 28px;
-                            height: 30px;
-                            Rectangle {
-                                width: 22px;
-                                height: 22px;
-                                border-radius: 11px;
-                                background: c.color;
-                                border-width: c.on ? 3px : 1px;
-                                border-color: c.on ? #ffffff : #ffffff30;
-                            }
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    root.pick-accent(c.key);
-                                }
+                        for c in r.chips: ChipButton {
+                            text: c.label;
+                            on: c.on;
+                            accent: root.accent;
+                            clicked => {
+                                root.hud-pick(r.key, c.key);
                             }
                         }
                     }
-                    HorizontalLayout {
-                        spacing: 2px;
-                        alignment: start;
-                        Text {
-                            width: 92px;
-                            text: @tr("Text colour");
-                            color: Palette.muted;
-                            font-size: 12px;
-                            vertical-alignment: center;
-                            overflow: elide;
+                    if root.ring-colors.length > 0: SwatchLine {
+                        label: @tr("Ring colour");
+                        items: root.ring-colors;
+                        auto: true;
+                        auto-on: root.ring-auto;
+                        pick(k) => {
+                            root.pick-color("ring", k);
                         }
-                        for c in root.text-colors: Rectangle {
-                            width: 28px;
-                            height: 30px;
-                            Rectangle {
-                                width: 22px;
-                                height: 22px;
-                                border-radius: 11px;
-                                background: c.color;
-                                border-width: c.on ? 3px : 1px;
-                                border-color: c.on ? root.accent : #ffffff30;
+                    }
+                    if root.level-rows.length > 0: HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        RowLabel {
+                            text: "";
+                        }
+                        Text {
+                            text: @tr("Orange and red from");
+                            color: Palette.muted;
+                            font-size: 11px;
+                        }
+                    }
+                    for l in root.level-rows: HorizontalLayout {
+                        spacing: 14px;
+                        alignment: start;
+                        RowLabel {
+                            text: l.label;
+                        }
+                        Stepper {
+                            value: l.warn;
+                            tint: #ff8a00;
+                            step(d) => {
+                                root.level-step(l.key, 0, d);
                             }
-                            TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    root.pick-text-color(c.key);
-                                }
+                        }
+                        Stepper {
+                            value: l.crit;
+                            tint: #ff073a;
+                            step(d) => {
+                                root.level-step(l.key, 1, d);
                             }
                         }
                     }
@@ -1915,10 +2058,17 @@ export component AppWindow inherits Window {
     in property <int> s-font-index;
     in property <bool> s-accent-auto;
     in property <[Swatch]> s-accents;
-    in property <[Swatch]> s-text-colors;
+    in property <[Swatch]> s-label-colors;
+    in property <[Swatch]> s-value-colors;
+    in property <[HudRow]> s-gauge-rows;
+    in property <[LevelRow]> s-level-rows;
+    in property <bool> s-ring-auto;
+    in property <[Swatch]> s-ring-colors;
+    in property <string> s-gauge-note;
     callback s-pick-font(int);
     callback s-pick-accent(string);
-    callback s-pick-text-color(string);
+    callback s-pick-color(string, string);
+    callback s-level-step(string, int, int);
     in property <bool> s-set-brightness;
     in property <float> s-brightness;
     in property <[Thumb]> s-thumbs;
@@ -2290,10 +2440,17 @@ export component AppWindow inherits Window {
             font-index: root.s-font-index;
             accent-auto: root.s-accent-auto;
             accents: root.s-accents;
-            text-colors: root.s-text-colors;
+            label-colors: root.s-label-colors;
+            value-colors: root.s-value-colors;
+            gauge-rows: root.s-gauge-rows;
+            level-rows: root.s-level-rows;
+            ring-auto: root.s-ring-auto;
+            ring-colors: root.s-ring-colors;
+            gauge-note: root.s-gauge-note;
             pick-font(i) => { root.s-pick-font(i); }
             pick-accent(k) => { root.s-pick-accent(k); }
-            pick-text-color(k) => { root.s-pick-text-color(k); }
+            pick-color(r, k) => { root.s-pick-color(r, k); }
+            level-step(k, i, d) => { root.s-level-step(k, i, d); }
             set-brightness: root.s-set-brightness;
             brightness: root.s-brightness;
             thumbs: root.s-thumbs;

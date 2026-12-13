@@ -27,16 +27,17 @@ fn main() -> anyhow::Result<()> {
     let ui = AppWindow::new()?;
     i18n::init();
     ui.set_lang_pt(i18n::is_pt());
-    // Optional start page: kaze-app [geral|curvas|ecras|overlay|style|luzes].
+    // Optional start page: kaze-app [geral|curvas|ecras|overlay|text|gauge|luzes].
     if let Some(page) = std::env::args().nth(1) {
         ui.set_s_tab(match page.as_str() {
             "overlay" => 1,
-            "style" => 2,
+            "style" | "text" => 2,
+            "gauge" => 3,
             _ => 0,
         });
         ui.set_page(match page.as_str() {
             "curvas" | "curves" => 1,
-            "ecras" | "ecrãs" | "screens" | "overlay" | "style" => 2,
+            "ecras" | "ecrãs" | "screens" | "overlay" | "style" | "text" | "gauge" => 2,
             "luzes" | "lights" => 3,
             _ => 0,
         });

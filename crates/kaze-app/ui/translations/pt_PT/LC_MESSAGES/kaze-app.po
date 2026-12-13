@@ -406,3 +406,36 @@ msgstr "Estilo"
 
 msgid "Text colour"
 msgstr "Cor do texto"
+
+msgid "Change colour past the limits"
+msgstr "Mudam de cor acima dos limites"
+
+msgid "Glow"
+msgstr "Brilho"
+
+msgid "Gradient"
+msgstr "Gradiente"
+
+msgid "Labels"
+msgstr "Etiquetas"
+
+msgid "Levels"
+msgstr "Patamares"
+
+msgid "No ring: choose Gauge on the Overlay tab."
+msgstr "Sem anel: escolhe Mostrador no separador Sobreposição."
+
+msgid "Numbers"
+msgstr "Números"
+
+msgid "One colour"
+msgstr "Uma cor"
+
+msgid "Orange and red from"
+msgstr "Laranja e vermelho a partir de"
+
+msgid "Ring"
+msgstr "Anel"
+
+msgid "Ring colour"
+msgstr "Cor do anel"

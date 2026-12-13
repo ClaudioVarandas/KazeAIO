@@ -11,21 +11,22 @@ use std::thread;
 use std::time::SystemTime;
 
 use kaze_core::config::{ScreenCfg, ScreenTarget};
-use kaze_core::hud::{self, HudPos, HudSize, Overlay};
+use kaze_core::hud::{self, HudPos, HudSize, Overlay, RingMode};
 use kaze_core::images::{self, Entry};
 use kaze_core::ipc::{self, Request, Response};
 use kaze_core::render::{self, Align};
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Weak};
 
 use crate::i18n::{tr, trf};
-use crate::{model, output_label, sensor_label, strings, AppWindow, Chip, FanSpot, HudRow, Msg, Swatch, Thumb};
+use crate::{model, output_label, sensor_label, strings, AppWindow, Chip, FanSpot, HudRow, LevelRow, Msg, Swatch, Thumb};
 
 const ROTATIONS: [(u64, &str); 4] = [(60, "1 min"), (300, "5 min"), (900, "15 min"), (3600, "1 h")];
 const THUMB_PX: u32 = 216;
-/// Glow / ring colours offered on the Style tab.
+/// Glow / ring colours offered on the Text and Gauge tabs.
 const ACCENTS: [&str; 8] = ["#00f0ff", "#ff28c8", "#a855f7", "#ff3b3b", "#ff8a00", "#ffd400", "#3dff8a", "#ffffff"];
-/// Text fill colours offered on the Style tab (first: the default).
-const TEXT_COLORS: [&str; 6] = ["#ffffff", "#fff1d6", "#c9fbff", "#ffd6f2", "#e3d4ff", "#1a1a22"];
+/// Label and number fill colours (first: the default, white).
+const TEXT_COLORS: [&str; 9] =
+    ["#ffffff", "#c9fbff", "#00f0ff", "#ff28c8", "#a855f7", "#ffd400", "#ff8a00", "#3dff8a", "#fff1d6"];
 
 /// Font families kazed can read: installed under /usr/share/fonts (it has
 /// no access to home folders), minus symbol fonts and script-specific Noto.
@@ -252,6 +253,112 @@ impl St {
         }]
     }
 
+    /// Gauge tab: ring colouring and whether numbers follow the levels.
+    fn gauge_rows(cfg: &ScreenCfg) -> Vec<HudRow> {
+        let h = &cfg.hud;
+        let chip = |key: &str, label: String, on: bool| Chip { key: key.into(), label: label.into(), on };
+        let mode = if h.ring_color.is_some() { RingMode::Accent } else { h.ring_mode };
+        let mut rows = Vec::new();
+        if h.ring.is_some() {
+            rows.push(HudRow {
+                key: "ringmode".into(),
+                label: tr("Ring").into(),
+                chips: model(
+                    vec![
+                        chip("levels", tr("Levels"), mode == RingMode::Levels),
+                        chip("gradient", tr("Gradient"), mode == RingMode::Gradient),
+                        chip("accent", tr("One colour"), mode == RingMode::Accent),
+                    ]
+                    .into_iter(),
+                ),
+            });
+        }
+        rows.push(HudRow {
+            key: "alert".into(),
+            label: tr("Numbers").into(),
+            chips: model(std::iter::once(chip("alert", tr("Change colour past the limits"), h.alert_values))),
+        });
+        rows
+    }
+
+    /// Values whose limits are shown: the ring's (in levels mode) and the
+    /// temperatures on screen (when numbers change colour).
+    fn level_keys(cfg: &ScreenCfg) -> Vec<String> {
+        let h = &cfg.hud;
+        let mut keys = Vec::new();
+        if let Some(r) = &h.ring {
+            if (h.ring_mode == RingMode::Levels && h.ring_color.is_none()) || h.alert_values {
+                keys.push(r.clone());
+            }
+        }
+        if h.alert_values {
+            let temps = h.big.iter().chain(&cfg.overlay).filter(|n| !n.ends_with("_rpm") && !n.ends_with("_pct"));
+            for n in temps.chain(h.levels.keys()) {
+                if !keys.contains(n) {
+                    keys.push(n.clone());
+                }
+            }
+        }
+        keys
+    }
+
+    fn level_rows(cfg: &ScreenCfg) -> Vec<LevelRow> {
+        Self::level_keys(cfg)
+            .into_iter()
+            .map(|n| {
+                let [w, c] = hud::levels_of(&cfg.hud, &n);
+                LevelRow {
+                    label: Self::metric_label(&n).into(),
+                    warn: hud::format(&n, Some(w)).into(),
+                    crit: hud::format(&n, Some(c)).into(),
+                    key: n.into(),
+                }
+            })
+            .collect()
+    }
+
+    fn level_step(&mut self, key: &str, which: usize, dir: i32) {
+        self.change(|c| {
+            let step = hud::level_step(key);
+            let [mut w, mut cr] = hud::levels_of(&c.hud, key);
+            if which == 0 {
+                w = (w + step * dir as f32).max(0.0);
+                if cr <= w {
+                    cr = w + step;
+                }
+            } else {
+                cr = (cr + step * dir as f32).max(step);
+                if w >= cr {
+                    w = cr - step;
+                }
+            }
+            if [w, cr] == hud::default_levels(key) {
+                c.hud.levels.remove(key);
+            } else {
+                c.hud.levels.insert(key.into(), [w, cr]);
+            }
+        });
+    }
+
+    /// Label, number or ring colour picked. Text colour set in the config
+    /// is split into the two fills first, so the swatches show what is drawn.
+    fn pick_color(&mut self, role: &str, key: &str) {
+        self.change(|c| {
+            let h = &mut c.hud;
+            if let Some(t) = h.text_color.take() {
+                h.label_color.get_or_insert(t.clone());
+                h.value_color.get_or_insert(t);
+            }
+            let v = (!key.is_empty() && key != TEXT_COLORS[0]).then(|| key.to_string());
+            match role {
+                "label" => h.label_color = v,
+                "value" => h.value_color = v,
+                "ring" => h.ring_color = (!key.is_empty()).then(|| key.to_string()),
+                _ => {}
+            }
+        });
+    }
+
     /// Font choices: the default, the system fonts, and the configured one
     /// if it is not among them. Returns the list and the selected index.
     fn font_choices(cfg: &ScreenCfg) -> (Vec<String>, i32) {
@@ -318,6 +425,15 @@ impl St {
                         c.overlay.sort_by_key(|n| order.iter().position(|o| o == n).unwrap_or(99));
                     }
                 }
+                ("ringmode", k) => {
+                    h.ring_color = None;
+                    h.ring_mode = match k {
+                        "gradient" => RingMode::Gradient,
+                        "accent" => RingMode::Accent,
+                        _ => RingMode::Levels,
+                    }
+                }
+                ("alert", _) => h.alert_values = !h.alert_values,
                 ("text", "band") => h.band = !h.band,
                 ("text", k) => {
                     h.size = match k {
@@ -459,8 +575,10 @@ pub fn init(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.on_s_pick_accent(move |k| edit(&w, |s| s.change(|c| c.hud.accent = (!k.is_empty()).then(|| k.to_string()))));
     let w = ui.as_weak();
-    ui.on_s_pick_text_color(move |k| {
-        edit(&w, |s| s.change(|c| c.hud.text_color = (k != TEXT_COLORS[0]).then(|| k.to_string())))
+    ui.on_s_level_step(move |k, i, d| edit(&w, |s| s.level_step(&k, i as usize, d)));
+    let w = ui.as_weak();
+    ui.on_s_pick_color(move |r, k| {
+        edit(&w, |s| s.pick_color(&r, &k))
     });
     let w = ui.as_weak();
     ui.on_s_toggle_brightness(move || {
@@ -890,12 +1008,30 @@ pub fn refresh(ui: &AppWindow) {
             color: crate::lights::hex(c),
             on: accent.as_deref() == Some(*c),
         })));
-        let text = lower(&cfg.hud.text_color).unwrap_or_else(|| TEXT_COLORS[0].into());
-        ui.set_s_text_colors(model(TEXT_COLORS.iter().map(|c| Swatch {
+        let text = lower(&cfg.hud.text_color);
+        let swatches = |chosen: Option<String>| {
+            let chosen = chosen.or(text.clone()).unwrap_or_else(|| TEXT_COLORS[0].into());
+            model(TEXT_COLORS.iter().map(move |c| Swatch {
+                key: (*c).into(),
+                color: crate::lights::hex(c),
+                on: chosen == *c,
+            }))
+        };
+        ui.set_s_label_colors(swatches(lower(&cfg.hud.label_color)));
+        ui.set_s_value_colors(swatches(lower(&cfg.hud.value_color)));
+        ui.set_s_gauge_rows(model(St::gauge_rows(&cfg).into_iter()));
+        ui.set_s_level_rows(model(St::level_rows(&cfg).into_iter()));
+        let ring_color = lower(&cfg.hud.ring_color);
+        ui.set_s_ring_auto(ring_color.is_none());
+        let accent_mode = cfg.hud.ring.is_some() && (cfg.hud.ring_mode == RingMode::Accent || ring_color.is_some());
+        ui.set_s_ring_colors(model(ACCENTS.iter().filter(|_| accent_mode).map(|c| Swatch {
             key: (*c).into(),
             color: crate::lights::hex(c),
-            on: text == *c,
+            on: ring_color.as_deref() == Some(*c),
         })));
+        ui.set_s_gauge_note(
+            if cfg.hud.ring.is_none() { tr("No ring: choose Gauge on the Overlay tab.") } else { String::new() }.into(),
+        );
         ui.set_s_set_brightness(cfg.brightness.is_some());
         ui.set_s_brightness(cfg.brightness.unwrap_or(100) as f32);
 

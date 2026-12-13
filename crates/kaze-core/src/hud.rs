@@ -198,7 +198,8 @@ pub fn label(name: &str) -> String {
     }
 }
 
-fn format(name: &str, v: Option<f32>) -> String {
+/// A value as printed on the screen ("61°", "2130", "44%", "--").
+pub fn format(name: &str, v: Option<f32>) -> String {
     match (kind_of_name(name), v) {
         (_, None) => "--".into(),
         (Kind::Temp, Some(v)) => format!("{v:.0}°"),
@@ -218,8 +219,22 @@ fn ring_range(name: &str) -> (f32, f32) {
     }
 }
 
+/// One step when adjusting a metric's levels.
+pub fn level_step(name: &str) -> f32 {
+    match kind_of_name(name) {
+        Kind::Temp => 1.0,
+        Kind::Pct => 5.0,
+        Kind::Rpm => 100.0,
+    }
+}
+
+/// A metric's `[warn, crit]`: configured, or the default.
+pub fn levels_of(h: &Hud, name: &str) -> [f32; 2] {
+    h.levels.get(name).copied().unwrap_or_else(|| default_levels(name))
+}
+
 /// Default `[warn, crit]` for a metric.
-fn default_levels(name: &str) -> [f32; 2] {
+pub fn default_levels(name: &str) -> [f32; 2] {
     match (kind_of_name(name), name) {
         (Kind::Temp, "coolant") => [35.0, 40.0],
         (Kind::Temp, "cpu") => [70.0, 85.0],
@@ -373,7 +388,7 @@ pub fn build(cfg: &ScreenCfg, values: &BTreeMap<String, Option<f32>>, clock: &st
         }
         _ => LEVEL_COLORS,
     };
-    let levels_of = |n: &str| h.levels.get(n).copied().unwrap_or_else(|| default_levels(n));
+    let levels_of = |n: &str| levels_of(h, n);
     let line = |n: &str, i: usize| {
         let alert = h.alert_values && (h.levels.contains_key(n) || kind_of_name(n) == Kind::Temp);
         let lvl = val(n).filter(|_| alert).map_or(0, |v| level(v, levels_of(n)));

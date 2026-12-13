@@ -305,11 +305,47 @@ impl Device {
 
     /// Show a still JPEG (sized to [`Device::lcd_size`]) until replaced.
     /// One streaming frame (the firmware's sync/video path, no ack per
-    /// packet). Diagnostic for now.
+    /// packet). The only path TL fan LCDs display (firmware V1.01.06).
     pub fn stream_jpeg(&mut self, jpeg: &[u8]) -> Result<()> {
         let name = self.info.name.clone();
         let lcd = self.inner.lcd.as_mut().with_context(|| format!("{name} has no LCD"))?;
         lcd.send_jpeg_frame(jpeg)
+    }
+
+    /// Diagnostic: TL LCD_CONTROL (cmd 64) with `mode` (1 show JPEG, 3 AVI,
+    /// 4 app sync, 5 settings, 6 test). Returns the reply, if any.
+    pub fn tl_lcd_control(&mut self, mode: u8, brightness: u8) -> Result<Vec<u8>> {
+        let hid = self.tl_hid.as_ref().context("not a TL LCD")?;
+        let mut payload = [0u8; 11];
+        payload[0] = mode;
+        payload[4] = brightness;
+        payload[5] = 30;
+        let mut pkt = [0u8; 512];
+        pkt[0] = 0x02;
+        pkt[1] = 64;
+        pkt[5] = payload.len() as u8;
+        pkt[10] = payload.len() as u8;
+        pkt[11..22].copy_from_slice(&payload);
+        let mut dev = hid.lock();
+        dev.read_flush();
+        dev.write(&pkt).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut buf = [0u8; 64];
+        let n = dev.read_timeout(&mut buf, 1000).unwrap_or(0);
+        Ok(buf[..n].to_vec())
+    }
+
+    /// Diagnostic: current TL mode from the handshake (cmd 60).
+    pub fn tl_mode(&mut self) -> Result<Vec<u8>> {
+        let hid = self.tl_hid.as_ref().context("not a TL LCD")?;
+        let mut pkt = [0u8; 512];
+        pkt[0] = 0x02;
+        pkt[1] = 60;
+        let mut dev = hid.lock();
+        dev.read_flush();
+        dev.write(&pkt).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut buf = [0u8; 64];
+        let n = dev.read_timeout(&mut buf, 1000).unwrap_or(0);
+        Ok(buf[..n.min(16)].to_vec())
     }
 
     pub fn show_jpeg(&mut self, jpeg: &[u8]) -> Result<()> {

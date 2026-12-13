@@ -61,6 +61,8 @@ struct Job {
     sent: Option<Instant>,
     hud: Vec<(String, String)>,
     brightness_applied: bool,
+    /// Fan screens: the frame being streamed to it.
+    jpeg: Option<Vec<u8>>,
 }
 
 pub fn spawn(
@@ -82,6 +84,7 @@ pub fn spawn(
             fans_tried: None,
             jobs: Vec::new(),
             identify: None,
+            cards: BTreeMap::new(),
             reopen_at: None,
         };
         s.rebuild();
@@ -127,6 +130,8 @@ struct Screens {
     jobs: Vec<Job>,
     /// Identification running until, and whether its cards were sent.
     identify: Option<(Instant, bool)>,
+    /// Identification cards by fan, streamed while identifying.
+    cards: BTreeMap<(u8, u8), Vec<u8>>,
     /// Fan LCDs closed after resume; reopen them at this time.
     reopen_at: Option<Instant>,
 }
@@ -137,6 +142,7 @@ impl Screens {
         let Some((until, shown)) = self.identify else { return false };
         if Instant::now() >= until {
             self.identify = None;
+            self.cards.clear();
             for j in &mut self.jobs {
                 j.sent = None; // put the images back right away
             }
@@ -147,19 +153,24 @@ impl Screens {
                 self.open_fans();
             }
             if let Some(font) = &self.font {
-                for (&(port, fan), dev) in &mut self.fans {
+                for (&(port, fan), dev) in &self.fans {
                     let size = dev.lcd_size().unwrap_or((400, 400));
                     match render::identify_card(size, font, port, fan) {
                         Ok(jpeg) => {
-                            if let Err(e) = dev.show_jpeg(&jpeg) {
-                                warn!("screens: identify port {port} fan {fan}: {e:#}");
-                            }
+                            self.cards.insert((port, fan), jpeg);
                         }
                         Err(e) => warn!("screens: identify card: {e:#}"),
                     }
                 }
             }
             self.identify = Some((until, true));
+        }
+        for (key, jpeg) in &self.cards {
+            if let Some(dev) = self.fans.get_mut(key) {
+                if let Err(e) = dev.stream_jpeg(jpeg) {
+                    debug!("screens: identify port {} fan {}: {e:#}", key.0, key.1);
+                }
+            }
         }
         true
     }
@@ -230,6 +241,7 @@ impl Screens {
                     sent: None,
                     hud: Vec::new(),
                     brightness_applied: false,
+                    jpeg: None,
                 });
             }
         }
@@ -350,14 +362,8 @@ impl Screens {
                                 warn!("screens: brightness port {port} fan {fan}: {e:#}");
                             }
                         }
-                        match dev.show_jpeg(&jpeg) {
-                            Ok(()) => true,
-                            Err(e) => {
-                                warn!("screens: port {port} fan {fan}: {e:#}");
-                                fan_failed = true;
-                                false
-                            }
-                        }
+                        job.jpeg = Some(jpeg);
+                        true
                     }
                 },
             };
@@ -365,6 +371,17 @@ impl Screens {
                 job.sent = Some(Instant::now());
                 job.hud = hud;
                 job.brightness_applied = true;
+            }
+        }
+        // The TL firmware only shows streamed frames (its "show JPEG" path
+        // leaves the screen on "No files"); a streamed frame is not known to
+        // stay, so send every fan's frame on every tick (~1 s), like video.
+        for job in &self.jobs {
+            let (Dest::Fan { port, fan }, Some(jpeg)) = (job.dest, &job.jpeg) else { continue };
+            let Some(dev) = self.fans.get_mut(&(port, fan)) else { continue };
+            if let Err(e) = dev.stream_jpeg(jpeg) {
+                warn!("screens: port {port} fan {fan}: {e:#}");
+                fan_failed = true;
             }
         }
         if fan_failed {

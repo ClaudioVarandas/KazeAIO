@@ -1028,7 +1028,7 @@ component ScreensPage inherits VerticalLayout {
     }
 
     if root.loaded: Card {
-        vertical-stretch: 1;
+        vertical-stretch: 0;
         HorizontalLayout {
             padding: 16px;
             spacing: 20px;
@@ -1327,6 +1327,11 @@ component ScreensPage inherits VerticalLayout {
         }
     }
 
+    // Free space goes here, so the cards hug their content.
+    if root.loaded: Rectangle {
+        vertical-stretch: 1;
+    }
+
     if root.loaded: ActionBar {
         message: root.message;
         kind: root.message-kind;
@@ -1428,6 +1433,10 @@ component LightsPage inherits VerticalLayout {
     if root.loaded: HorizontalLayout {
         spacing: 12px;
         for z[i] in root.zones: Card {
+            // Equal thirds, whatever the text length.
+            horizontal-stretch: 1;
+            min-width: 120px;
+            preferred-width: 120px;
             height: 150px;
             border-color: z.on ? root.accent : Palette.line;
             border-width: z.on ? 2px : 1px;
@@ -1478,7 +1487,7 @@ component LightsPage inherits VerticalLayout {
     }
 
     if root.loaded: Card {
-        vertical-stretch: 1;
+        vertical-stretch: 0;
         VerticalLayout {
             padding: 16px;
             spacing: 8px;
@@ -1616,6 +1625,11 @@ component LightsPage inherits VerticalLayout {
                 wrap: word-wrap;
             }
         }
+    }
+
+    // Free space goes here, so the cards hug their content.
+    if root.loaded: Rectangle {
+        vertical-stretch: 1;
     }
 
     if root.loaded: ActionBar {

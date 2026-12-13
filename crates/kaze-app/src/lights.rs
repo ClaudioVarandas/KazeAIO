@@ -130,7 +130,7 @@ fn mode_label(mode: &str) -> String {
     COMMON.iter().chain(TL_EXTRA.iter()).find(|(k, _)| *k == mode).map_or(mode.to_string(), |(_, l)| tr(l))
 }
 
-fn hex(c: &str) -> Color {
+pub fn hex(c: &str) -> Color {
     kaze_core::config::parse_color(c).map_or(rgb(0x444444), |[r, g, b]| Color::from_rgb_u8(r, g, b))
 }
 

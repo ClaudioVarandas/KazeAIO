@@ -385,7 +385,7 @@ impl Config {
                     bail!("screen {:?}: colour '{c}' for '{name}' is not #rrggbb", s.target);
                 }
             }
-            for (what, c) in [("text_color", &h.text_color), ("ring_color", &h.ring_color)] {
+            for (what, c) in [("text_color", &h.text_color), ("ring_color", &h.ring_color), ("accent", &h.accent)] {
                 if let Some(c) = c {
                     if !crate::hud::valid_color(c) {
                         bail!("screen {:?}: {what} '{c}' is not #rrggbb", s.target);

@@ -388,3 +388,21 @@ msgstr "Texto"
 
 msgid "Top"
 msgstr "Cima"
+
+msgid "Auto"
+msgstr "Auto"
+
+msgid "Font"
+msgstr "Letra"
+
+msgid "Glow and ring"
+msgstr "Brilho e anel"
+
+msgid "Size"
+msgstr "Tamanho"
+
+msgid "Style"
+msgstr "Estilo"
+
+msgid "Text colour"
+msgstr "Cor do texto"

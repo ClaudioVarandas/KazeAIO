@@ -60,6 +60,11 @@ pub struct Hud {
     /// each value's glow and edge.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_color: Option<String>,
+    /// One colour for every value's glow and the ring, "#rrggbb" (default:
+    /// alternating neon cyan/pink and a green → red ring). `colors` and
+    /// `ring_color` still win where set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
     /// Fixed ring colour, "#rrggbb" (default: green → yellow → red).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ring_color: Option<String>,
@@ -83,6 +88,7 @@ impl Default for Hud {
             band: true,
             clock: false,
             font: None,
+            accent: None,
             text_color: None,
             ring_color: None,
             labels: BTreeMap::new(),
@@ -262,16 +268,17 @@ impl Overlay {
 pub fn build(cfg: &ScreenCfg, values: &BTreeMap<String, Option<f32>>, clock: &str) -> Overlay {
     let h = &cfg.hud;
     let val = |n: &str| values.get(n).copied().flatten();
+    let accent = h.accent.as_deref().and_then(parse_hex);
     let line = |n: &str, i: usize| Line {
         label: h.labels.get(n).cloned().unwrap_or_else(|| label(n)),
         value: format(n, val(n)),
-        color: h.colors.get(n).and_then(|c| parse_hex(c)).unwrap_or(NEON[i % 2]),
+        color: h.colors.get(n).and_then(|c| parse_hex(c)).or(accent).unwrap_or(NEON[i % 2]),
     };
     let ring = h.ring.as_deref().map(|n| {
         let (lo0, hi0) = ring_range(n);
         let (lo, hi) = (h.ring_min.unwrap_or(lo0), h.ring_max.unwrap_or(hi0));
         let f = val(n).map_or(0.0, |v| ((v - lo) / (hi - lo).max(0.001)).clamp(0.0, 1.0));
-        let color = h.ring_color.as_deref().and_then(parse_hex).unwrap_or_else(|| heat(f));
+        let color = h.ring_color.as_deref().and_then(parse_hex).or(accent).unwrap_or_else(|| heat(f));
         ((f * 100.0).round() as u8, color)
     });
     Overlay {

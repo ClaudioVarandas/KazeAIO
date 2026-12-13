@@ -1,6 +1,6 @@
 // Kaze desktop app. Pages: overview, curves, screens; lights to come.
 
-import { Slider } from "std-widgets.slint";
+import { ComboBox, Slider } from "std-widgets.slint";
 
 export struct SensorRow {
     label: string,
@@ -987,7 +987,14 @@ component ScreensPage inherits VerticalLayout {
     in property <string> single-name;
     in property <[Chip]> rotations;
     in property <[HudRow]> hud-rows;
-    in-out property <bool> tab-overlay;
+    /// 0 images, 1 overlay, 2 style.
+    in-out property <int> tab;
+    in property <[HudRow]> style-rows;
+    in property <[string]> fonts;
+    in property <int> font-index;
+    in property <bool> accent-auto;
+    in property <[Swatch]> accents;
+    in property <[Swatch]> text-colors;
     in property <bool> set-brightness;
     in property <float> brightness;
     in property <[Thumb]> thumbs;
@@ -1007,6 +1014,9 @@ component ScreensPage inherits VerticalLayout {
     callback set-single(bool);
     callback pick-rotation(string);
     callback hud-pick(string, string);
+    callback pick-font(int);
+    callback pick-accent(string);
+    callback pick-text-color(string);
     callback toggle-brightness();
     callback brightness-changed(float);
     callback pick-thumb(string);
@@ -1077,7 +1087,7 @@ component ScreensPage inherits VerticalLayout {
                     spacing: 14px;
                     Rectangle {
                         // Bigger while tuning the overlay.
-                        width: root.tab-overlay ? 176px : 96px;
+                        width: root.tab > 0 ? 176px : 96px;
                         height: self.width;
                         border-radius: self.width / 2;
                         animate width { duration: 180ms; easing: ease-out; }
@@ -1148,8 +1158,8 @@ component ScreensPage inherits VerticalLayout {
                 HorizontalLayout {
                     spacing: 6px;
                     alignment: start;
-                    for t[i] in [@tr("Images"), @tr("Overlay")]: Rectangle {
-                        property <bool> on: (i == 1) == root.tab-overlay;
+                    for t[i] in [@tr("Images"), @tr("Overlay"), @tr("Style")]: Rectangle {
+                        property <bool> on: i == root.tab;
                         height: 28px;
                         width: tabl.preferred-width + 24px;
                         border-radius: 7px;
@@ -1169,12 +1179,12 @@ component ScreensPage inherits VerticalLayout {
                         tabta := TouchArea {
                             mouse-cursor: pointer;
                             clicked => {
-                                root.tab-overlay = i == 1;
+                                root.tab = i;
                             }
                         }
                     }
                 }
-                if root.tab-overlay: VerticalLayout {
+                if root.tab == 1: VerticalLayout {
                     spacing: 6px;
                     for r in root.hud-rows: HorizontalLayout {
                         spacing: 6px;
@@ -1197,7 +1207,128 @@ component ScreensPage inherits VerticalLayout {
                         }
                     }
                 }
-                if !root.tab-overlay: VerticalLayout {
+                if root.tab == 2: VerticalLayout {
+                    spacing: 6px;
+                    for r in root.style-rows: HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        Text {
+                            width: 92px;
+                            text: r.label;
+                            color: Palette.muted;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        for c in r.chips: ChipButton {
+                            text: c.label;
+                            on: c.on;
+                            accent: root.accent;
+                            clicked => {
+                                root.hud-pick(r.key, c.key);
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        Text {
+                            width: 92px;
+                            text: @tr("Font");
+                            color: Palette.muted;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        ComboBox {
+                            width: 220px;
+                            model: root.fonts;
+                            current-index: root.font-index;
+                            selected => {
+                                root.pick-font(self.current-index);
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 2px;
+                        alignment: start;
+                        Text {
+                            width: 92px;
+                            text: @tr("Glow and ring");
+                            color: Palette.muted;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        // Auto: alternating neon, green-to-red ring.
+                        Rectangle {
+                            width: 28px;
+                            height: 30px;
+                            Rectangle {
+                                width: 22px;
+                                height: 22px;
+                                border-radius: 11px;
+                                background: @linear-gradient(135deg, #00f0ff 0%, #3dff8a 35%, #ffd400 65%, #ff28c8 100%);
+                                border-width: root.accent-auto ? 3px : 1px;
+                                border-color: root.accent-auto ? #ffffff : #ffffff30;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.pick-accent("");
+                                }
+                            }
+                        }
+                        for c in root.accents: Rectangle {
+                            width: 28px;
+                            height: 30px;
+                            Rectangle {
+                                width: 22px;
+                                height: 22px;
+                                border-radius: 11px;
+                                background: c.color;
+                                border-width: c.on ? 3px : 1px;
+                                border-color: c.on ? #ffffff : #ffffff30;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.pick-accent(c.key);
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 2px;
+                        alignment: start;
+                        Text {
+                            width: 92px;
+                            text: @tr("Text colour");
+                            color: Palette.muted;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        for c in root.text-colors: Rectangle {
+                            width: 28px;
+                            height: 30px;
+                            Rectangle {
+                                width: 22px;
+                                height: 22px;
+                                border-radius: 11px;
+                                background: c.color;
+                                border-width: c.on ? 3px : 1px;
+                                border-color: c.on ? root.accent : #ffffff30;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.pick-text-color(c.key);
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.tab == 0: VerticalLayout {
                 spacing: 8px;
                 FieldLabel { text: @tr("Images"); }
                 HorizontalLayout {
@@ -1778,7 +1909,16 @@ export component AppWindow inherits Window {
     in property <string> s-single-name;
     in property <[Chip]> s-rotations;
     in property <[HudRow]> s-hud-rows;
-    in-out property <bool> s-tab-overlay;
+    in-out property <int> s-tab;
+    in property <[HudRow]> s-style-rows;
+    in property <[string]> s-fonts;
+    in property <int> s-font-index;
+    in property <bool> s-accent-auto;
+    in property <[Swatch]> s-accents;
+    in property <[Swatch]> s-text-colors;
+    callback s-pick-font(int);
+    callback s-pick-accent(string);
+    callback s-pick-text-color(string);
     in property <bool> s-set-brightness;
     in property <float> s-brightness;
     in property <[Thumb]> s-thumbs;
@@ -2144,7 +2284,16 @@ export component AppWindow inherits Window {
             single-name: root.s-single-name;
             rotations: root.s-rotations;
             hud-rows: root.s-hud-rows;
-            tab-overlay <=> root.s-tab-overlay;
+            tab <=> root.s-tab;
+            style-rows: root.s-style-rows;
+            fonts: root.s-fonts;
+            font-index: root.s-font-index;
+            accent-auto: root.s-accent-auto;
+            accents: root.s-accents;
+            text-colors: root.s-text-colors;
+            pick-font(i) => { root.s-pick-font(i); }
+            pick-accent(k) => { root.s-pick-accent(k); }
+            pick-text-color(k) => { root.s-pick-text-color(k); }
             set-brightness: root.s-set-brightness;
             brightness: root.s-brightness;
             thumbs: root.s-thumbs;

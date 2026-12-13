@@ -18,10 +18,38 @@ use kaze_core::render::{self, Align};
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Weak};
 
 use crate::i18n::{tr, trf};
-use crate::{model, output_label, sensor_label, AppWindow, Chip, FanSpot, HudRow, Msg, Thumb};
+use crate::{model, output_label, sensor_label, strings, AppWindow, Chip, FanSpot, HudRow, Msg, Swatch, Thumb};
 
 const ROTATIONS: [(u64, &str); 4] = [(60, "1 min"), (300, "5 min"), (900, "15 min"), (3600, "1 h")];
 const THUMB_PX: u32 = 216;
+/// Glow / ring colours offered on the Style tab.
+const ACCENTS: [&str; 8] = ["#00f0ff", "#ff28c8", "#a855f7", "#ff3b3b", "#ff8a00", "#ffd400", "#3dff8a", "#ffffff"];
+/// Text fill colours offered on the Style tab (first: the default).
+const TEXT_COLORS: [&str; 6] = ["#ffffff", "#fff1d6", "#c9fbff", "#ffd6f2", "#e3d4ff", "#1a1a22"];
+
+/// Font families kazed can read: installed under /usr/share/fonts (it has
+/// no access to home folders), minus symbol fonts and script-specific Noto.
+fn fonts() -> &'static [String] {
+    static FONTS: OnceLock<Vec<String>> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        let out = std::process::Command::new("fc-list").args(["-f", "%{family[0]}|%{file}\n"]).output();
+        let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let mut v: Vec<String> = text
+            .lines()
+            .filter_map(|l| l.split_once('|'))
+            .filter(|(_, f)| f.starts_with("/usr/share/fonts/"))
+            .map(|(fam, _)| fam.trim().to_string())
+            .filter(|f| {
+                let l = f.to_lowercase();
+                !["emoji", "awesome", "icomoon", "octicons", "math", "symbol", "pomodoro"].iter().any(|x| l.contains(x))
+                    && (!f.starts_with("Noto ") || ["Noto Sans", "Noto Serif", "Noto Sans Mono"].contains(&f.as_str()))
+            })
+            .collect();
+        v.sort_by_key(|f| f.to_lowercase());
+        v.dedup();
+        v
+    })
+}
 
 type Pixels = SharedPixelBuffer<Rgb8Pixel>;
 
@@ -202,17 +230,44 @@ impl St {
         if !speeds.is_empty() {
             rows.push(row("values", tr("Speeds"), speeds.iter().map(|n| chip(n, Self::metric_label(n), shown(n))).collect()));
         }
-        rows.push(row(
-            "text",
-            tr("Text"),
-            vec![
-                chip("small", "S".into(), h.size == HudSize::Small),
-                chip("medium", "M".into(), h.size == HudSize::Medium),
-                chip("large", "L".into(), h.size == HudSize::Large),
-                chip("band", tr("Dark backdrop"), h.band),
-            ],
-        ));
         rows
+    }
+
+    /// Style tab: size and backdrop as chips (font and colours are set apart).
+    fn style_rows(&self, cfg: &ScreenCfg) -> Vec<HudRow> {
+        let h = &cfg.hud;
+        let chip = |key: &str, label: String, on: bool| Chip { key: key.into(), label: label.into(), on };
+        vec![HudRow {
+            key: "text".into(),
+            label: tr("Size").into(),
+            chips: model(
+                vec![
+                    chip("small", "S".into(), h.size == HudSize::Small),
+                    chip("medium", "M".into(), h.size == HudSize::Medium),
+                    chip("large", "L".into(), h.size == HudSize::Large),
+                    chip("band", tr("Dark backdrop"), h.band),
+                ]
+                .into_iter(),
+            ),
+        }]
+    }
+
+    /// Font choices: the default, the system fonts, and the configured one
+    /// if it is not among them. Returns the list and the selected index.
+    fn font_choices(cfg: &ScreenCfg) -> (Vec<String>, i32) {
+        let mut list = vec![tr("Default")];
+        list.extend(fonts().iter().cloned());
+        let idx = match &cfg.hud.font {
+            None => 0,
+            Some(f) => match list.iter().skip(1).position(|x| x == f) {
+                Some(i) => i as i32 + 1,
+                None => {
+                    list.push(f.clone());
+                    list.len() as i32 - 1
+                }
+            },
+        };
+        (list, idx)
     }
 
     fn hud_pick(&mut self, row: &str, key: &str) {
@@ -393,6 +448,20 @@ pub fn init(ui: &AppWindow) {
     });
     let w = ui.as_weak();
     ui.on_s_hud_pick(move |row, key| edit(&w, |s| s.hud_pick(&row, &key)));
+    let w = ui.as_weak();
+    ui.on_s_pick_font(move |i| {
+        edit(&w, |s| {
+            let (list, _) = St::font_choices(&s.current());
+            let font = (i > 0).then(|| list.get(i as usize).cloned()).flatten();
+            s.change(|c| c.hud.font = font);
+        })
+    });
+    let w = ui.as_weak();
+    ui.on_s_pick_accent(move |k| edit(&w, |s| s.change(|c| c.hud.accent = (!k.is_empty()).then(|| k.to_string()))));
+    let w = ui.as_weak();
+    ui.on_s_pick_text_color(move |k| {
+        edit(&w, |s| s.change(|c| c.hud.text_color = (k != TEXT_COLORS[0]).then(|| k.to_string())))
+    });
     let w = ui.as_weak();
     ui.on_s_toggle_brightness(move || {
         edit(&w, |s| s.change(|c| c.brightness = if c.brightness.is_some() { None } else { Some(100) }))
@@ -809,6 +878,24 @@ pub fn refresh(ui: &AppWindow) {
             on: cfg.rotate_s == *v,
         })));
         ui.set_s_hud_rows(model(s.hud_rows(&cfg).into_iter()));
+        ui.set_s_style_rows(model(s.style_rows(&cfg).into_iter()));
+        let (fonts, font_idx) = St::font_choices(&cfg);
+        ui.set_s_fonts(strings(fonts.into_iter()));
+        ui.set_s_font_index(font_idx);
+        let lower = |o: &Option<String>| o.as_deref().map(str::to_lowercase);
+        let accent = lower(&cfg.hud.accent);
+        ui.set_s_accent_auto(accent.is_none());
+        ui.set_s_accents(model(ACCENTS.iter().map(|c| Swatch {
+            key: (*c).into(),
+            color: crate::lights::hex(c),
+            on: accent.as_deref() == Some(*c),
+        })));
+        let text = lower(&cfg.hud.text_color).unwrap_or_else(|| TEXT_COLORS[0].into());
+        ui.set_s_text_colors(model(TEXT_COLORS.iter().map(|c| Swatch {
+            key: (*c).into(),
+            color: crate::lights::hex(c),
+            on: text == *c,
+        })));
         ui.set_s_set_brightness(cfg.brightness.is_some());
         ui.set_s_brightness(cfg.brightness.unwrap_or(100) as f32);
 

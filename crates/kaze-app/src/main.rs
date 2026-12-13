@@ -27,12 +27,16 @@ fn main() -> anyhow::Result<()> {
     let ui = AppWindow::new()?;
     i18n::init();
     ui.set_lang_pt(i18n::is_pt());
-    // Optional start page: kaze-app [geral|curvas|ecras|overlay|luzes].
+    // Optional start page: kaze-app [geral|curvas|ecras|overlay|style|luzes].
     if let Some(page) = std::env::args().nth(1) {
-        ui.set_s_tab_overlay(page == "overlay");
+        ui.set_s_tab(match page.as_str() {
+            "overlay" => 1,
+            "style" => 2,
+            _ => 0,
+        });
         ui.set_page(match page.as_str() {
             "curvas" | "curves" => 1,
-            "ecras" | "ecrãs" | "screens" | "overlay" => 2,
+            "ecras" | "ecrãs" | "screens" | "overlay" | "style" => 2,
             "luzes" | "lights" => 3,
             _ => 0,
         });
@@ -374,7 +378,7 @@ fn rgb(hex: u32) -> Color {
     Color::from_rgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
-fn strings(items: impl Iterator<Item = String>) -> ModelRc<SharedString> {
+pub fn strings(items: impl Iterator<Item = String>) -> ModelRc<SharedString> {
     model(items.map(SharedString::from))
 }
 

@@ -203,6 +203,19 @@ fn open_tl_lcd(info: DeviceInfo, ctx: &OpenContext) -> Result<Device> {
     Ok(Device { info, inner, tl_hid: Some(hid) })
 }
 
+/// One 512-byte TL LCD HID packet (same layout as upstream's `build_packet`).
+fn tl_packet(cmd: u8, total: u32, num: u32, payload: &[u8]) -> [u8; 512] {
+    let mut p = [0u8; 512];
+    let len = payload.len().min(501);
+    p[0] = 0x02;
+    p[1] = cmd;
+    p[2..6].copy_from_slice(&total.to_be_bytes());
+    p[6..9].copy_from_slice(&num.to_be_bytes()[1..]);
+    p[9..11].copy_from_slice(&(len as u16).to_be_bytes());
+    p[11..11 + len].copy_from_slice(&payload[..len]);
+    p
+}
+
 /// Wait up to `wait_ms` for one pending reply, then drop anything else queued.
 fn drain(hid: &SharedHid, wait_ms: i32) {
     let mut dev = hid.lock();
@@ -312,21 +325,37 @@ impl Device {
         lcd.send_jpeg_frame(jpeg)
     }
 
-    /// Store `jpeg` as the LCD's startup image (shown at power-on, before
+    /// Store `jpeg` as the TL LCD's startup image (shown at power-on, before
     /// any host sends frames). Writes device flash: call only when the image
     /// changed, and never retry automatically.
+    ///
+    /// Own transfer instead of upstream's `upload_startup_image`: that one
+    /// reads acks into 64 bytes and rejects the wired TL LCD's ack, whose
+    /// length field is larger ("Truncated TL startup acknowledgement"),
+    /// aborting after the first packet.
     pub fn write_startup_image(&mut self, jpeg: &[u8]) -> Result<()> {
+        const CMD_WRITE_BOOT_JPG: u8 = 0x48;
+        const CHUNK: usize = 501;
+        anyhow::ensure!(!jpeg.is_empty() && jpeg.len() <= 101_888, "startup JPEG too large");
         let name = self.info.name.clone();
-        if let Some(hid) = &self.tl_hid {
-            drain(hid, 0);
-        }
-        let lcd = self.inner.lcd.as_mut().with_context(|| format!("{name} has no LCD"))?;
-        let stop = std::sync::atomic::AtomicBool::new(false);
-        let transfer = lianli_devices::startup_image::Transfer::default();
-        let done = lcd.upload_startup_image(jpeg, &stop, &transfer)?;
-        anyhow::ensure!(done, "{name}: startup image not stored");
-        if let Some(hid) = &self.tl_hid {
-            drain(hid, 200);
+        let hid = self.tl_hid.as_ref().with_context(|| format!("{name}: not a TL LCD"))?;
+        let mut dev = hid.lock();
+        dev.read_flush();
+        let mut ack = [0u8; 512];
+        for (i, chunk) in jpeg.chunks(CHUNK).enumerate() {
+            let pkt = tl_packet(CMD_WRITE_BOOT_JPG, jpeg.len() as u32, i as u32, chunk);
+            dev.write(&pkt).map_err(|e| anyhow::anyhow!("{name}: startup packet {i}: {e}"))?;
+            let n = dev
+                .read_timeout(&mut ack, 1000)
+                .map_err(|e| anyhow::anyhow!("{name}: startup ack {i}: {e}"))?;
+            if i == 0 {
+                tracing::debug!("{name}: startup ack {:02x?}", &ack[..n.min(16)]);
+            }
+            anyhow::ensure!(
+                n >= 2 && ack[0] == 0x02 && ack[1] == CMD_WRITE_BOOT_JPG,
+                "{name}: unexpected startup ack {i}: {:02x?}",
+                &ack[..n.min(16)]
+            );
         }
         Ok(())
     }
@@ -480,5 +509,15 @@ mod tests {
             assert_eq!(d * 100 / 255, p, "percent {p}");
         }
         assert_eq!(super::to_duty(0.0, 1), 1);
+    }
+}
+
+#[cfg(test)]
+mod tl_packet_tests {
+    #[test]
+    fn matches_upstream_layout() {
+        let p = super::tl_packet(0x48, 0x10000, 0x0102, &[0xab; 501]);
+        assert_eq!(&p[..11], &[2, 0x48, 0, 1, 0, 0, 0, 1, 2, 1, 245]);
+        assert_eq!(&p[11..], &[0xab; 501]);
     }
 }

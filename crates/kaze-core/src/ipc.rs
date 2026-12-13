@@ -71,6 +71,8 @@ pub enum Request {
     Screens,
     /// Save one screen's settings (matched by target) and apply them.
     SetScreen { screen: crate::config::ScreenCfg },
+    /// Delete one screen's entry (a fan then follows `all_fan_lcds`).
+    RemoveScreen { target: crate::config::ScreenTarget },
     /// Show "port-fan" cards on every fan screen for `seconds`, then resume.
     IdentifyScreens { seconds: u64 },
 }

@@ -551,6 +551,30 @@ pub fn edit_screen(text: &str, screen: &ScreenCfg) -> Result<String> {
     Ok(out)
 }
 
+/// Remove the `[[screen]]` entry for `target` (a fan then follows
+/// `all_fan_lcds` again). Comments elsewhere are kept.
+pub fn remove_screen(text: &str, target: ScreenTarget) -> Result<String> {
+    use toml_edit::{DocumentMut, Table};
+    let mut doc: DocumentMut = text.parse().context("parsing config")?;
+    let screens = doc
+        .get_mut("screen")
+        .and_then(|s| s.as_array_of_tables_mut())
+        .context("no [[screen]] entries")?;
+    let target_of = |t: &Table| -> Option<ScreenTarget> {
+        let v = t.get("target")?.as_value()?.to_string();
+        toml::from_str::<std::collections::BTreeMap<String, ScreenTarget>>(&format!("t = {v}")).ok()?.remove("t")
+    };
+    let idx = screens
+        .iter()
+        .position(|t| target_of(t) == Some(target))
+        .with_context(|| format!("no screen entry for {target:?}"))?;
+    screens.remove(idx);
+    let out = doc.to_string();
+    let cfg: Config = toml::from_str(&out).context("edited config does not parse")?;
+    cfg.validate()?;
+    Ok(out)
+}
+
 pub const DEFAULT_CONFIG: &str = r##"# kaze configuration
 interval_ms = 1000
 # Every output goes here when the daemon stops (Ctrl-C, systemctl stop).
@@ -744,6 +768,19 @@ mod tests {
         s.overlay.clear();
         s.rotate_s = 1;
         assert!(edit_screen(&out, &s).is_err());
+    }
+
+    #[test]
+    fn remove_screen_drops_only_that_entry() {
+        let base = format!(
+            "{DEFAULT_CONFIG}\n# mine\n[[screen]]\ntarget = {{ kind = \"all_fan_lcds\" }}\nimages = \"/x\"\n\n[[screen]]\ntarget = {{ kind = \"fan_lcd\", port = 2, fan = 1 }}\nimages = \"/y.jpg\"\n"
+        );
+        let out = remove_screen(&base, ScreenTarget::FanLcd { port: 2, fan: 1 }).unwrap();
+        let cfg: Config = toml::from_str(&out).unwrap();
+        assert_eq!(cfg.screens.len(), 1);
+        assert_eq!(cfg.screens[0].target, ScreenTarget::AllFanLcds);
+        assert!(out.contains("# mine"));
+        assert!(remove_screen(&out, ScreenTarget::FanLcd { port: 2, fan: 1 }).is_err());
     }
 
     #[test]

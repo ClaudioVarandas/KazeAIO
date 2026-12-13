@@ -41,10 +41,17 @@ export struct CurveItem {
     dirty: bool,
 }
 
-export struct ScreenItem {
+export struct FanSpot {
+    key: string,
     label: string,
-    detail: string,
+    x: float,
+    y: float,
+    image: image,
+    has-image: bool,
+    own: bool,
     dirty: bool,
+    aio: bool,
+    on: bool,
 }
 
 export struct Thumb {
@@ -735,9 +742,137 @@ component FieldLabel inherits Text {
     font-size: 12px;
 }
 
+/// The case seen from the side window: radiator on top (no screens), pump
+/// in the middle, every screen a round, clickable thumbnail where it sits.
+component CaseView inherits Rectangle {
+    in property <[FanSpot]> spots;
+    in property <color> accent;
+    callback pick(string);
+
+    background: #ffffff05;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Palette.line;
+
+    Rectangle {
+        x: parent.width * 0.22;
+        y: 10px;
+        width: parent.width * 0.56;
+        height: 30px;
+        border-radius: 8px;
+        background: #ffffff06;
+        border-width: 1px;
+        border-color: Palette.line;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 10px;
+            padding: 3px;
+            for i in 3: Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: Palette.muted.with-alpha(0.35);
+            }
+        }
+    }
+    Text {
+        y: 43px;
+        width: parent.width;
+        text: "Radiador · sem ecrã";
+        horizontal-alignment: center;
+        color: Palette.muted.with-alpha(0.7);
+        font-size: 10px;
+    }
+    for place in [{ t: "Traseira", x: 0.15, y: 0.36 }, { t: "Lateral", x: 0.85, y: 0.27 }]: Text {
+        x: parent.width * place.x - 40px;
+        y: parent.height * place.y - 52px;
+        width: 80px;
+        text: place.t;
+        horizontal-alignment: center;
+        color: Palette.muted;
+        font-size: 11px;
+    }
+    Text {
+        x: parent.width * 0.36 - 29px - 70px;
+        y: parent.height * 0.86 - 8px;
+        width: 62px;
+        text: "Baixo";
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        color: Palette.muted;
+        font-size: 11px;
+    }
+
+    for sp in root.spots: Rectangle {
+        property <length> d: sp.aio ? 84px : 58px;
+        x: parent.width * sp.x - self.d / 2;
+        y: parent.height * sp.y - self.d / 2;
+        width: self.d;
+        height: self.d;
+
+        Rectangle {
+            x: -4px;
+            y: -4px;
+            width: parent.width + 8px;
+            height: parent.height + 8px;
+            border-radius: self.width / 2;
+            border-width: sp.on ? 3px : 0px;
+            border-color: root.accent;
+            background: sta.has-hover && !sp.on ? #ffffff14 : transparent;
+        }
+        Rectangle {
+            border-radius: parent.width / 2;
+            clip: true;
+            background: #000000;
+            if sp.has-image: Image {
+                width: parent.width;
+                height: parent.height;
+                source: sp.image;
+                image-fit: cover;
+            }
+        }
+        Rectangle {
+            border-radius: parent.width / 2;
+            border-width: 1px;
+            border-color: Palette.line;
+        }
+        // "só esta ventoinha": own settings
+        if sp.own: Rectangle {
+            x: parent.width - 14px;
+            y: 0px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: root.accent;
+            border-width: 2px;
+            border-color: Palette.card;
+        }
+        Text {
+            y: parent.height + 3px;
+            width: parent.width;
+            text: sp.label + (sp.dirty ? " •" : "");
+            horizontal-alignment: center;
+            color: sp.on ? Palette.text : Palette.muted;
+            font-size: 11px;
+            font-weight: sp.on ? 600 : 400;
+        }
+        sta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.pick(sp.key);
+            }
+        }
+    }
+}
+
 component ScreensPage inherits VerticalLayout {
-    in property <[ScreenItem]> screens;
-    in property <int> current;
+    in property <[FanSpot]> spots;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> is-fan;
+    in property <bool> own;
+    in property <string> shared-note;
     in property <image> preview;
     in property <bool> preview-ready;
     in property <string> preview-caption;
@@ -758,7 +893,9 @@ component ScreensPage inherits VerticalLayout {
     in property <bool> loaded;
     in property <color> accent;
 
-    callback pick-screen(int);
+    callback pick-spot(string);
+    callback set-own(bool);
+    callback identify();
     callback set-single(bool);
     callback pick-rotation(string);
     callback toggle-overlay(string);
@@ -792,37 +929,48 @@ component ScreensPage inherits VerticalLayout {
 
     if root.loaded: Card {
         vertical-stretch: 1;
-        VerticalLayout {
+        HorizontalLayout {
             padding: 16px;
-            spacing: 12px;
-            HorizontalLayout {
-                spacing: 8px;
+            spacing: 20px;
+            VerticalLayout {
+                spacing: 10px;
                 alignment: start;
-                for sc[i] in root.screens: ChipButton {
-                    text: sc.label + (sc.dirty ? "  •" : "");
-                    on: i == root.current;
+                CaseView {
+                    width: 300px;
+                    height: 360px;
+                    spots: root.spots;
                     accent: root.accent;
-                    clicked => {
-                        root.pick-screen(i);
+                    pick(k) => {
+                        root.pick-spot(k);
                     }
                 }
-                if root.current >= 0 && root.current < root.screens.length: Text {
-                    text: root.screens[root.current].detail;
-                    color: Palette.muted;
-                    font-size: 12px;
-                    vertical-alignment: center;
+                HorizontalLayout {
+                    spacing: 10px;
+                    PillButton {
+                        text: "Identificar";
+                        tint: Palette.text;
+                        clicked => {
+                            root.identify();
+                        }
+                    }
+                    Text {
+                        text: "● = definições só dessa ventoinha";
+                        color: Palette.muted;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
                 }
             }
-            HorizontalLayout {
-                spacing: 24px;
-                vertical-stretch: 1;
-                VerticalLayout {
-                    spacing: 10px;
-                    alignment: start;
+            VerticalLayout {
+                spacing: 7px;
+                alignment: start;
+                horizontal-stretch: 1;
+                HorizontalLayout {
+                    spacing: 14px;
                     Rectangle {
-                        width: 230px;
-                        height: 230px;
-                        border-radius: 115px;
+                        width: 96px;
+                        height: 96px;
+                        border-radius: 48px;
                         clip: true;
                         background: #000000;
                         border-width: 2px;
@@ -836,138 +984,171 @@ component ScreensPage inherits VerticalLayout {
                         if !root.preview-ready: Text {
                             text: "sem imagem";
                             color: Palette.muted;
+                            font-size: 10px;
                         }
                     }
-                    Text {
-                        width: 230px;
-                        text: root.preview-caption;
-                        color: Palette.muted;
-                        font-size: 11px;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
-                    }
-                }
-                VerticalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    horizontal-stretch: 1;
-                    FieldLabel { text: "Imagens"; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        ChipButton {
-                            text: "Todas, em rotação";
-                            on: !root.single;
-                            accent: root.accent;
-                            clicked => {
-                                root.set-single(false);
-                            }
-                        }
-                        ChipButton {
-                            text: "Só uma";
-                            on: root.single;
-                            accent: root.accent;
-                            clicked => {
-                                root.set-single(true);
-                            }
-                        }
-                    }
-                    if !root.single: HorizontalLayout {
-                        spacing: 8px;
+                    VerticalLayout {
+                        spacing: 4px;
                         alignment: start;
                         Text {
-                            text: "muda a cada";
+                            text: root.title;
+                            color: Palette.text;
+                            font-size: 16px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.subtitle;
                             color: Palette.muted;
                             font-size: 12px;
-                            vertical-alignment: center;
                         }
-                        for r in root.rotations: ChipButton {
-                            text: r.label;
-                            on: r.on;
-                            accent: root.accent;
-                            clicked => {
-                                root.pick-rotation(r.key);
+                        Text {
+                            text: root.preview-caption;
+                            color: Palette.muted;
+                            font-size: 11px;
+                            overflow: elide;
+                        }
+                        if root.is-fan: HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            ChipButton {
+                                text: "Igual às outras";
+                                on: !root.own;
+                                accent: root.accent;
+                                clicked => {
+                                    root.set-own(false);
+                                }
                             }
+                            ChipButton {
+                                text: "Só esta ventoinha";
+                                on: root.own;
+                                accent: root.accent;
+                                clicked => {
+                                    root.set-own(true);
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.shared-note != "": Text {
+                    text: root.shared-note;
+                    color: Palette.muted;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+                FieldLabel { text: "Imagens"; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    ChipButton {
+                        text: "Todas, em rotação";
+                        on: !root.single;
+                        accent: root.accent;
+                        clicked => {
+                            root.set-single(false);
+                        }
+                    }
+                    ChipButton {
+                        text: "Só uma";
+                        on: root.single;
+                        accent: root.accent;
+                        clicked => {
+                            root.set-single(true);
                         }
                     }
                     if root.single: Text {
-                        text: root.single-name == "" ? "escolhe a imagem na biblioteca, em baixo" : root.single-name;
-                        color: root.single-name == "" ? Palette.warn : Palette.text;
-                        font-size: 12px;
-                        overflow: elide;
+                        text: root.single-name == "" ? "escolhe-a na biblioteca, em baixo" : "clica noutra na biblioteca para trocar";
+                        color: root.single-name == "" ? Palette.warn : Palette.muted;
+                        font-size: 11px;
+                        vertical-alignment: center;
                     }
-                    Rectangle { height: 6px; }
-                    FieldLabel { text: "Temperaturas no ecrã"; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        for o in root.overlay: ChipButton {
-                            text: o.label;
-                            on: o.on;
-                            accent: root.accent;
-                            clicked => {
-                                root.toggle-overlay(o.key);
-                            }
-                        }
-                    }
-                    Rectangle { height: 6px; }
-                    FieldLabel { text: "Brilho"; }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        alignment: start;
-                        ChipButton {
-                            text: root.set-brightness ? "Definido" : "Não mexer";
-                            on: root.set-brightness;
-                            accent: root.accent;
-                            clicked => {
-                                root.toggle-brightness();
-                            }
-                        }
-                        if root.set-brightness: Slider {
-                            width: 200px;
-                            minimum: 0;
-                            maximum: 100;
-                            value: root.brightness;
-                            changed(v) => {
-                                root.brightness-changed(v);
-                            }
-                        }
-                        if root.set-brightness: Text {
-                            width: 40px;
-                            text: round(root.brightness) + "%";
-                            color: Palette.text;
-                            vertical-alignment: center;
-                        }
-                    }
-                    Rectangle { vertical-stretch: 1; }
-                    HorizontalLayout {
-                        spacing: 12px;
-                        PillButton {
-                            text: root.busy ? "A guardar…" : root.dirty-count > 1 ? "Guardar (" + root.dirty-count + ")" : "Guardar";
-                            tint: root.dirty-count > 0 && !root.busy ? root.accent : Palette.muted;
-                            clicked => {
-                                if root.dirty-count > 0 && !root.busy {
-                                    root.save();
-                                }
-                            }
-                        }
-                        PillButton {
-                            text: "Repor";
-                            tint: root.dirty-count > 0 && !root.busy ? Palette.text : Palette.muted;
-                            clicked => {
-                                if root.dirty-count > 0 && !root.busy {
-                                    root.revert();
-                                }
-                            }
-                        }
-                        Rectangle { }
-                    }
+                }
+                if !root.single: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
                     Text {
-                        text: root.message;
-                        color: root.message-bad ? Palette.bad : Palette.muted;
+                        text: "muda a cada";
+                        color: Palette.muted;
                         font-size: 12px;
-                        wrap: word-wrap;
+                        vertical-alignment: center;
                     }
+                    for r in root.rotations: ChipButton {
+                        text: r.label;
+                        on: r.on;
+                        accent: root.accent;
+                        clicked => {
+                            root.pick-rotation(r.key);
+                        }
+                    }
+                }
+                FieldLabel { text: "Temperaturas no ecrã"; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    for o in root.overlay: ChipButton {
+                        text: o.label;
+                        on: o.on;
+                        accent: root.accent;
+                        clicked => {
+                            root.toggle-overlay(o.key);
+                        }
+                    }
+                }
+                FieldLabel { text: "Brilho"; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    ChipButton {
+                        text: root.set-brightness ? "Definido" : "Não mexer";
+                        on: root.set-brightness;
+                        accent: root.accent;
+                        clicked => {
+                            root.toggle-brightness();
+                        }
+                    }
+                    if root.set-brightness: Slider {
+                        width: 180px;
+                        minimum: 0;
+                        maximum: 100;
+                        value: root.brightness;
+                        changed(v) => {
+                            root.brightness-changed(v);
+                        }
+                    }
+                    if root.set-brightness: Text {
+                        width: 40px;
+                        text: round(root.brightness) + "%";
+                        color: Palette.text;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle { height: 4px; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    PillButton {
+                        text: root.busy ? "A guardar…" : root.dirty-count > 1 ? "Guardar (" + root.dirty-count + ")" : "Guardar";
+                        tint: root.dirty-count > 0 && !root.busy ? root.accent : Palette.muted;
+                        clicked => {
+                            if root.dirty-count > 0 && !root.busy {
+                                root.save();
+                            }
+                        }
+                    }
+                    PillButton {
+                        text: "Repor";
+                        tint: root.dirty-count > 0 && !root.busy ? Palette.text : Palette.muted;
+                        clicked => {
+                            if root.dirty-count > 0 && !root.busy {
+                                root.revert();
+                            }
+                        }
+                    }
+                    Rectangle { }
+                }
+                Text {
+                    text: root.message;
+                    color: root.message-bad ? Palette.bad : Palette.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
                 }
             }
         }
@@ -1136,8 +1317,12 @@ export component AppWindow inherits Window {
     callback c-revert();
 
     // Screens page.
-    in property <[ScreenItem]> s-screens;
-    in property <int> s-current;
+    in property <[FanSpot]> s-spots;
+    in property <string> s-title;
+    in property <string> s-subtitle;
+    in property <bool> s-is-fan;
+    in property <bool> s-own;
+    in property <string> s-shared-note;
     in property <image> s-preview;
     in property <bool> s-preview-ready;
     in property <string> s-preview-caption;
@@ -1156,7 +1341,9 @@ export component AppWindow inherits Window {
     in property <string> s-message;
     in property <bool> s-message-bad;
     in property <bool> s-loaded;
-    callback s-pick-screen(int);
+    callback s-pick-spot(string);
+    callback s-set-own(bool);
+    callback s-identify();
     callback s-set-single(bool);
     callback s-pick-rotation(string);
     callback s-toggle-overlay(string);
@@ -1398,8 +1585,12 @@ export component AppWindow inherits Window {
             }
         }
             if root.page == 2: ScreensPage {
-            screens: root.s-screens;
-            current: root.s-current;
+            spots: root.s-spots;
+            title: root.s-title;
+            subtitle: root.s-subtitle;
+            is-fan: root.s-is-fan;
+            own: root.s-own;
+            shared-note: root.s-shared-note;
             preview: root.s-preview;
             preview-ready: root.s-preview-ready;
             preview-caption: root.s-preview-caption;
@@ -1419,7 +1610,9 @@ export component AppWindow inherits Window {
             message-bad: root.s-message-bad;
             loaded: root.s-loaded;
             accent: root.accent;
-            pick-screen(i) => { root.s-pick-screen(i); }
+            pick-spot(k) => { root.s-pick-spot(k); }
+            set-own(b) => { root.s-set-own(b); }
+            identify => { root.s-identify(); }
             set-single(b) => { root.s-set-single(b); }
             pick-rotation(k) => { root.s-pick-rotation(k); }
             toggle-overlay(k) => { root.s-toggle-overlay(k); }

@@ -3,7 +3,7 @@
 //! directly: the user is in group kaze, the folder is group-writable).
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
@@ -16,7 +16,7 @@ use kaze_core::ipc::{self, Request, Response};
 use kaze_core::render::{self, Align};
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Weak};
 
-use crate::{model, sensor_label, AppWindow, Chip, ScreenItem, Thumb};
+use crate::{model, sensor_label, AppWindow, Chip, FanSpot, Thumb};
 
 const ROTATIONS: [(u64, &str); 4] = [(60, "1 min"), (300, "5 min"), (900, "15 min"), (3600, "1 h")];
 const THUMB_PX: u32 = 216;
@@ -34,11 +34,35 @@ struct PreviewJob {
     hud: Vec<(String, String)>,
 }
 
+/// What is selected in the case view.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum Sel {
+    #[default]
+    Aio,
+    Fan(u8, u8),
+}
+
+/// This PC's fan screens: (port, fan, place, x, y), x/y as fractions of the
+/// case drawing (the 3 radiator fans have no screen). Confirmed with
+/// `kaze identify`: the "Lateral" column stands at the back, right side.
+const FANS: [(u8, u8, &str, f32, f32); 6] = [
+    (1, 1, "Traseira", 0.15, 0.36),
+    (2, 1, "Lateral", 0.85, 0.27),
+    (2, 2, "Lateral", 0.85, 0.52),
+    (2, 3, "Lateral", 0.85, 0.77),
+    (3, 1, "Baixo", 0.36, 0.86),
+    (3, 2, "Baixo", 0.58, 0.86),
+];
+const AIO_SPOT: (f32, f32) = (0.47, 0.47);
+
 #[derive(Default)]
 struct St {
     saved: Option<Vec<ScreenCfg>>,
+    /// Entries to write, by target.
     edits: HashMap<ScreenTarget, ScreenCfg>,
-    current: usize,
+    /// Saved per-fan entries to delete (the fan goes back to "same as the others").
+    removed: HashSet<ScreenTarget>,
+    sel: Sel,
     library: Vec<Entry>,
     picked: Option<String>,
     confirm_remove: bool,
@@ -63,47 +87,106 @@ fn default_screen(target: ScreenTarget) -> ScreenCfg {
 }
 
 impl St {
-    /// Saved entries, plus the AIO and the fans if the config lacks them.
-    fn items(&self) -> Vec<ScreenCfg> {
-        let mut v = self.saved.clone().unwrap_or_default();
-        for t in [ScreenTarget::AioLcd, ScreenTarget::AllFanLcds] {
-            if !v.iter().any(|s| s.target == t) {
-                v.push(default_screen(t));
-            }
+    fn saved_entry(&self, t: ScreenTarget) -> Option<ScreenCfg> {
+        self.saved.as_ref()?.iter().find(|c| c.target == t).cloned()
+    }
+
+    /// The entry for `t` as it will be after saving (None: no entry).
+    fn entry(&self, t: ScreenTarget) -> Option<ScreenCfg> {
+        if self.removed.contains(&t) {
+            return None;
         }
-        v.sort_by_key(|s| match s.target {
-            ScreenTarget::AioLcd => (0, 0, 0),
-            ScreenTarget::AllFanLcds => (1, 0, 0),
-            ScreenTarget::FanLcd { port, fan } => (2, port, fan),
-        });
-        v
+        self.edits.get(&t).cloned().or_else(|| self.saved_entry(t))
     }
 
-    fn effective(&self, s: &ScreenCfg) -> ScreenCfg {
-        self.edits.get(&s.target).cloned().unwrap_or_else(|| s.clone())
+    /// Entry or the default the daemon would use (AIO and all fans).
+    fn entry_or_default(&self, t: ScreenTarget) -> ScreenCfg {
+        self.entry(t).unwrap_or_else(|| default_screen(t))
     }
 
-    fn current(&self) -> Option<(ScreenCfg, ScreenCfg)> {
-        let items = self.items();
-        let base = items.get(self.current.min(items.len().saturating_sub(1)))?.clone();
-        Some((self.effective(&base), base))
+    fn own(&self, port: u8, fan: u8) -> bool {
+        self.entry(ScreenTarget::FanLcd { port, fan }).is_some()
+    }
+
+    /// The entry the controls edit for the selection.
+    fn edit_target(&self) -> ScreenTarget {
+        match self.sel {
+            Sel::Aio => ScreenTarget::AioLcd,
+            Sel::Fan(port, fan) if self.own(port, fan) => ScreenTarget::FanLcd { port, fan },
+            Sel::Fan(..) => ScreenTarget::AllFanLcds,
+        }
+    }
+
+    fn current(&self) -> ScreenCfg {
+        self.entry_or_default(self.edit_target())
+    }
+
+    /// Record `cfg` for its target, or drop the edit when it equals the saved entry.
+    fn put(&mut self, cfg: ScreenCfg) {
+        let t = cfg.target;
+        self.removed.remove(&t);
+        let saved = self.saved_entry(t).unwrap_or_else(|| default_screen(t));
+        if cfg == saved {
+            self.edits.remove(&t);
+        } else {
+            self.edits.insert(t, cfg);
+        }
+        self.message = (String::new(), false);
     }
 
     fn change(&mut self, f: impl FnOnce(&mut ScreenCfg)) {
-        let Some((mut cfg, base)) = self.current() else { return };
+        let mut cfg = self.current();
         f(&mut cfg);
-        if cfg == base {
-            self.edits.remove(&cfg.target);
+        self.put(cfg);
+    }
+
+    /// "Só esta ventoinha" (own entry, starting from the shared settings)
+    /// or "igual às outras" (no entry).
+    fn set_own(&mut self, own: bool) {
+        let Sel::Fan(port, fan) = self.sel else { return };
+        let t = ScreenTarget::FanLcd { port, fan };
+        if own == self.own(port, fan) {
+            return;
+        }
+        if own {
+            let mut cfg = self.entry_or_default(ScreenTarget::AllFanLcds);
+            cfg.target = t;
+            self.removed.remove(&t);
+            self.edits.insert(t, cfg.clone());
+            if self.saved_entry(t).as_ref() == Some(&cfg) {
+                self.edits.remove(&t);
+            }
         } else {
-            self.edits.insert(cfg.target, cfg);
+            self.edits.remove(&t);
+            if self.saved_entry(t).is_some() {
+                self.removed.insert(t);
+            }
         }
         self.message = (String::new(), false);
+    }
+
+    fn dirty(&self, t: ScreenTarget) -> bool {
+        self.edits.contains_key(&t) || self.removed.contains(&t)
     }
 
     fn single_file(cfg: &ScreenCfg) -> Option<String> {
         (cfg.images != lib_dir() && cfg.images.extension().is_some())
             .then(|| cfg.images.file_name().map(|n| n.to_string_lossy().into_owned()))
             .flatten()
+    }
+
+    /// The library image a screen starts with: its single file, or (a
+    /// rotation) the one at its offset, as the daemon picks it.
+    fn shown(&self, cfg: &ScreenCfg, offset: usize) -> Option<String> {
+        if let Some(n) = St::single_file(cfg) {
+            return Some(n);
+        }
+        (!self.library.is_empty()).then(|| self.library[offset % self.library.len()].name.clone())
+    }
+
+    /// Fans that follow the shared settings, in the daemon's order.
+    fn followers(&self) -> Vec<(u8, u8)> {
+        FANS.iter().filter(|f| !self.own(f.0, f.1)).map(|f| (f.0, f.1)).collect()
     }
 }
 
@@ -114,11 +197,31 @@ pub fn init(ui: &AppWindow) {
     thread::spawn(move || preview_worker(rx, w));
 
     let w = ui.as_weak();
-    ui.on_s_pick_screen(move |i| {
+    ui.on_s_pick_spot(move |key| {
         edit(&w, |s| {
-            s.current = i.max(0) as usize;
+            s.sel = match key.split_once('-').and_then(|(p, f)| Some((p.parse().ok()?, f.parse().ok()?))) {
+                Some((p, f)) => Sel::Fan(p, f),
+                None => Sel::Aio,
+            };
             s.confirm_remove = false;
         })
+    });
+    let w = ui.as_weak();
+    ui.on_s_set_own(move |own| edit(&w, |s| s.set_own(own)));
+    let w = ui.as_weak();
+    ui.on_s_identify(move || {
+        let w = w.clone();
+        thread::spawn(move || {
+            let r = match ipc::request(&Request::IdentifyScreens { seconds: 30 }) {
+                Ok(Response::Ok { .. }) => {
+                    Ok((None, "cada ventoinha mostra o seu número durante 30 s".to_string()))
+                }
+                Ok(Response::Error { message }) => Err(message),
+                Ok(_) => Err("resposta inesperada do kazed".into()),
+                Err(e) => Err(format!("{e:#}")),
+            };
+            report(&w, r);
+        });
     });
     let w = ui.as_weak();
     ui.on_s_set_single(move |single| {
@@ -133,7 +236,7 @@ pub fn init(ui: &AppWindow) {
                     }
                 }
             });
-            if single && s.current().is_some_and(|(c, _)| St::single_file(&c).is_none()) {
+            if single && St::single_file(&s.current()).is_none() {
                 s.message = ("a biblioteca está vazia: adiciona uma imagem primeiro".into(), true);
             }
         })
@@ -173,7 +276,7 @@ pub fn init(ui: &AppWindow) {
             s.picked = Some(n.to_string());
             s.confirm_remove = false;
             // In single-image mode, picking an image is choosing it.
-            if s.current().is_some_and(|(c, _)| St::single_file(&c).is_some()) {
+            if St::single_file(&s.current()).is_some() {
                 s.change(|c| c.images = lib_dir().join(n.as_str()));
             }
         })
@@ -214,7 +317,9 @@ pub fn init(ui: &AppWindow) {
         let Some(name) = ST.with_borrow_mut(|s| s.picked.take()) else { return };
         // Screens still pointing at it would go blank: refuse.
         let used = ST.with_borrow(|s| {
-            s.items().iter().map(|c| s.effective(c)).any(|c| St::single_file(&c).as_deref() == Some(name.as_str()))
+            let mut targets = vec![ScreenTarget::AioLcd, ScreenTarget::AllFanLcds];
+            targets.extend(FANS.iter().map(|f| ScreenTarget::FanLcd { port: f.0, fan: f.1 }));
+            targets.iter().filter_map(|&t| s.entry(t)).any(|c| St::single_file(&c).as_deref() == Some(name.as_str()))
         });
         if used {
             edit(&w, |s| {
@@ -260,29 +365,33 @@ pub fn init(ui: &AppWindow) {
     ui.on_s_revert(move || {
         edit(&w, |s| {
             s.edits.clear();
+            s.removed.clear();
             s.message = ("alterações descartadas".into(), false);
         })
     });
     let w = ui.as_weak();
     ui.on_s_save(move || {
-        let edits: Vec<ScreenCfg> = ST.with_borrow_mut(|s| {
+        let (edits, removed): (Vec<ScreenCfg>, Vec<ScreenTarget>) = ST.with_borrow_mut(|s| {
             s.busy = true;
-            s.edits.values().cloned().collect()
+            (s.edits.values().cloned().collect(), s.removed.iter().copied().collect())
         });
         if let Some(ui) = w.upgrade() {
             refresh(&ui);
         }
         let w = w.clone();
-        thread::spawn(move || save(w, edits));
+        thread::spawn(move || save(w, edits, removed));
     });
 }
 
-fn save(w: Weak<AppWindow>, edits: Vec<ScreenCfg>) {
+fn save(w: Weak<AppWindow>, edits: Vec<ScreenCfg>, removed: Vec<ScreenTarget>) {
     let mut done = Vec::new();
     let mut error = None;
-    for screen in edits {
-        let target = screen.target;
-        match ipc::request(&Request::SetScreen { screen }) {
+    let reqs = removed
+        .into_iter()
+        .map(|target| (target, Request::RemoveScreen { target }))
+        .chain(edits.into_iter().map(|screen| (screen.target, Request::SetScreen { screen })));
+    for (target, req) in reqs {
+        match ipc::request(&req) {
             Ok(Response::Ok { .. }) => done.push(target),
             Ok(Response::Error { message }) => {
                 error = Some(message);
@@ -304,6 +413,7 @@ fn save(w: Weak<AppWindow>, edits: Vec<ScreenCfg>) {
             s.busy = false;
             for t in &done {
                 s.edits.remove(t);
+                s.removed.remove(t);
             }
             if saved.is_some() {
                 s.saved = saved;
@@ -461,11 +571,13 @@ fn edit(w: &Weak<AppWindow>, f: impl FnOnce(&mut St)) {
     }
 }
 
-fn target_label(t: ScreenTarget) -> (String, &'static str) {
-    match t {
-        ScreenTarget::AioLcd => ("Bomba".into(), "480×480"),
-        ScreenTarget::AllFanLcds => ("Ventoinhas".into(), "todas · 400×400"),
-        ScreenTarget::FanLcd { port, fan } => (format!("Ventoinha {port}-{fan}"), "400×400"),
+fn sel_label(sel: Sel) -> (String, String) {
+    match sel {
+        Sel::Aio => ("Bomba".into(), "ecrã do AIO · 480×480".into()),
+        Sel::Fan(p, f) => {
+            let place = FANS.iter().find(|x| x.0 == p && x.1 == f).map_or("", |x| x.2);
+            (format!("Ventoinha {p}-{f}"), format!("{place} · 400×400"))
+        }
     }
 }
 
@@ -475,16 +587,18 @@ fn refresh(ui: &AppWindow) {
         ui.set_s_message(s.message.0.clone().into());
         ui.set_s_message_bad(s.message.1);
         ui.set_s_busy(s.busy);
-        ui.set_s_dirty_count(s.edits.len() as i32);
+        ui.set_s_dirty_count((s.edits.len() + s.removed.len()) as i32);
         ui.set_s_confirm_remove(s.confirm_remove);
 
         let thumbs = THUMBS.lock().unwrap();
+        let thumb = |name: &Option<String>| {
+            name.as_ref().and_then(|n| thumbs.get(n)).map(|(_, px)| Image::from_rgb8(px.clone()))
+        };
         ui.set_s_thumbs(model(s.library.iter().map(|e| Thumb {
             name: e.name.clone().into(),
             image: thumbs.get(&e.name).map(|(_, px)| Image::from_rgb8(px.clone())).unwrap_or_default(),
             has_original: e.original.is_some(),
         })));
-        drop(thumbs);
         ui.set_s_picked(s.picked.clone().unwrap_or_default().into());
         ui.set_s_picked_has_original(
             s.picked.as_ref().is_some_and(|p| s.library.iter().any(|e| &e.name == p && e.original.is_some())),
@@ -493,27 +607,66 @@ fn refresh(ui: &AppWindow) {
         if s.saved.is_none() {
             return;
         }
-        let items = s.items();
-        s.current = s.current.min(items.len().saturating_sub(1));
-        ui.set_s_current(s.current as i32);
-        ui.set_s_screens(model(items.iter().map(|base| {
-            let c = s.effective(base);
-            let (label, size) = target_label(c.target);
-            let mode = match St::single_file(&c) {
-                Some(_) => "1 imagem".to_string(),
-                None => ROTATIONS
-                    .iter()
-                    .find(|(v, _)| *v == c.rotate_s)
-                    .map_or(format!("rotação {} s", c.rotate_s), |(_, l)| format!("rotação {l}")),
-            };
-            ScreenItem {
-                label: label.into(),
-                detail: format!("{size} · {mode}").into(),
-                dirty: s.edits.contains_key(&c.target),
-            }
-        })));
 
-        let Some((cfg, _)) = s.current() else { return };
+        // Case view: what each screen starts with, as the daemon picks it.
+        let shared = s.entry_or_default(ScreenTarget::AllFanLcds);
+        let followers = s.followers();
+        let mut spots = Vec::new();
+        let aio = s.shown(&s.entry_or_default(ScreenTarget::AioLcd), 0);
+        let aio_img = thumb(&aio);
+        spots.push(FanSpot {
+            key: "aio".into(),
+            label: "Bomba".into(),
+            x: AIO_SPOT.0,
+            y: AIO_SPOT.1,
+            has_image: aio_img.is_some(),
+            image: aio_img.unwrap_or_default(),
+            own: false,
+            dirty: s.dirty(ScreenTarget::AioLcd),
+            aio: true,
+            on: s.sel == Sel::Aio,
+        });
+        for &(port, fan, _, x, y) in &FANS {
+            let t = ScreenTarget::FanLcd { port, fan };
+            let (cfg, offset) = match s.entry(t) {
+                Some(c) => (c, 0),
+                None => (shared.clone(), followers.iter().position(|&f| f == (port, fan)).unwrap_or(0)),
+            };
+            let img = thumb(&s.shown(&cfg, offset));
+            let own = s.entry(t).is_some();
+            spots.push(FanSpot {
+                key: format!("{port}-{fan}").into(),
+                label: format!("{port}-{fan}").into(),
+                x,
+                y,
+                has_image: img.is_some(),
+                image: img.unwrap_or_default(),
+                own,
+                dirty: s.dirty(t) || (!own && s.dirty(ScreenTarget::AllFanLcds)),
+                aio: false,
+                on: s.sel == Sel::Fan(port, fan),
+            });
+        }
+        drop(thumbs);
+        ui.set_s_spots(model(spots.into_iter()));
+
+        let (title, subtitle) = sel_label(s.sel);
+        ui.set_s_title(title.into());
+        ui.set_s_subtitle(subtitle.into());
+        let is_fan = matches!(s.sel, Sel::Fan(..));
+        ui.set_s_is_fan(is_fan);
+        let own = matches!(s.sel, Sel::Fan(p, f) if s.own(p, f));
+        ui.set_s_own(own);
+        ui.set_s_shared_note(
+            if is_fan && !own {
+                format!("estas definições valem para as {} ventoinhas marcadas \"igual às outras\"", followers.len())
+            } else {
+                String::new()
+            }
+            .into(),
+        );
+
+        let cfg = s.current();
         let single = St::single_file(&cfg);
         ui.set_s_single(single.is_some());
         ui.set_s_single_name(single.clone().unwrap_or_default().into());
@@ -530,17 +683,22 @@ fn refresh(ui: &AppWindow) {
         ui.set_s_set_brightness(cfg.brightness.is_some());
         ui.set_s_brightness(cfg.brightness.unwrap_or(100) as f32);
 
-        // Preview: the chosen image, or the picked/first library image.
-        let path = match &single {
-            Some(n) => Some(lib_dir().join(n)),
+        // Preview: what the selected screen starts with (or, in rotation,
+        // the picked library image), with its temperatures.
+        let offset = match s.sel {
+            Sel::Fan(p, f) if !own => followers.iter().position(|&x| x == (p, f)).unwrap_or(0),
+            _ => 0,
+        };
+        let shown = match &single {
+            Some(n) => Some(n.clone()),
             None => s
                 .picked
-                .as_ref()
-                .and_then(|p| s.library.iter().find(|e| &e.name == p))
-                .or(s.library.first())
-                .map(|e| e.path.clone()),
+                .clone()
+                .filter(|p| s.library.iter().any(|e| &e.name == p))
+                .or_else(|| s.shown(&cfg, offset)),
         };
-        let side = if cfg.target == ScreenTarget::AioLcd { 480 } else { 400 };
+        let path = shown.as_ref().map(|n| lib_dir().join(n));
+        let side = if s.sel == Sel::Aio { 480 } else { 400 };
         let hud: Vec<(String, String)> = cfg
             .overlay
             .iter()
@@ -549,14 +707,10 @@ fn refresh(ui: &AppWindow) {
                 (render::hud_label(n), v.map_or("--".into(), |c| format!("{c:.0}°")))
             })
             .collect();
-        let caption = match (&path, &single) {
+        let caption = match (&shown, &single) {
             (None, _) => "a biblioteca está vazia".to_string(),
             (Some(_), Some(_)) => "tal como fica no ecrã".to_string(),
-            (Some(p), None) => format!(
-                "{} · uma das imagens em rotação{}",
-                p.file_name().unwrap_or_default().to_string_lossy(),
-                if cfg.target == ScreenTarget::AllFanLcds { " (cada ventoinha mostra uma diferente)" } else { "" }
-            ),
+            (Some(n), None) => format!("{n} · em rotação"),
         };
         if caption != s.preview_caption {
             s.preview_caption = caption.clone();

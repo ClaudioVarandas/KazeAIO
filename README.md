@@ -205,9 +205,15 @@ The MSI Mystic Light headers and the RAM are not Lian Li devices. They are handl
   **Guardar** sends the edits to kazed, which validates them, keeps the
   previous file as `config.toml.bak`, rewrites only those lines (comments
   stay) and applies them without a restart.
-- **Ecrãs** — per screen (pump, fans): every image in rotation (1 min to
-  1 h) or a single one, the temperatures printed on it, brightness. The
-  round preview is drawn by the same renderer as the daemon. The library
+- **Ecrãs** — the case as it stands: pump in the middle, each fan screen
+  a round thumbnail where it sits (rear 1-1, side column 2-1…2-3, bottom
+  3-1/3-2; the radiator fans have no screen). Click one to edit it. A fan
+  is either "igual às outras" (the shared `all_fan_lcds` entry) or "só
+  esta ventoinha" (its own `fan_lcd` entry, removed again when switched
+  back). Settings: every image in rotation (1 min to 1 h) or a single
+  one, the temperatures printed on it, brightness. **Identificar** shows
+  each fan's number for 30 s. The round preview is drawn by the same
+  renderer as the daemon. The library
   below adds images (KDE/GNOME file dialog), reframes them from the saved
   original (◀ ▲ ● ▼ ▶) and removes them.
 

@@ -589,6 +589,22 @@ impl Controller {
         Ok("screen saved".into())
     }
 
+    /// Delete one screen's entry (a fan goes back to `all_fan_lcds`).
+    fn remove_screen(&mut self, target: kaze_core::config::ScreenTarget) -> Result<String> {
+        self.save_config(
+            |old| kaze_core::config::remove_screen(old, target),
+            |ctl, base| {
+                if let Some(tx) = &ctl.screen_cmds {
+                    let _ = tx.send(ScreenCmd::Config(base.screens.clone()));
+                }
+                ctl.base_cfg = base;
+                Ok(())
+            },
+        )?;
+        info!("screen {target:?} removed");
+        Ok("screen removed".into())
+    }
+
     /// Edit the config file (previous one kept as `.bak`, atomic replace),
     /// then apply the new config; the file is restored if applying fails.
     fn save_config(
@@ -740,6 +756,9 @@ impl Controller {
                                 }
                             };
                             let _ = reply.send(r);
+                        }
+                        Command::RemoveScreen(target, reply) => {
+                            let _ = reply.send(self.remove_screen(target).map_err(|e| format!("{e:#}")));
                         }
                         Command::SetScreen(screen, reply) => {
                             let _ = reply.send(self.set_screen(&screen).map_err(|e| format!("{e:#}")));

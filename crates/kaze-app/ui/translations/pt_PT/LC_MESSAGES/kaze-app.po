@@ -1,0 +1,354 @@
+# Kaze desktop app — European Portuguese.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt_PT\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "+ {} advanced rule(s) in config.toml (per port or per ring), kept as they are"
+msgstr "+ {} regra(s) avançada(s) no config.toml (por porta ou por anel), mantidas como estão"
+
+msgid "AIO screen · 480×480"
+msgstr "ecrã do AIO · 480×480"
+
+msgid "Add images"
+msgstr "Adicionar imagens"
+
+msgid "Add images…"
+msgstr "Adicionar imagens…"
+
+msgid "All, in rotation"
+msgstr "Todas, em rotação"
+
+msgid "Boost 10 min"
+msgstr "Boost 10 min"
+
+msgid "Bottom"
+msgstr "Baixo"
+
+msgid "Breathing"
+msgstr "Respirar"
+
+msgid "Brightness"
+msgstr "Brilho"
+
+msgid "Case · CPU"
+msgstr "Caixa · CPU"
+
+msgid "Case · GPU"
+msgstr "Caixa · GPU"
+
+msgid "Colour cycle"
+msgstr "Ciclo de cores"
+
+msgid "Colours"
+msgstr "Cores"
+
+msgid "Confirm removal"
+msgstr "Confirmar remoção"
+
+msgid "Coolant"
+msgstr "Líquido"
+
+msgid "Curves"
+msgstr "Curvas"
+
+msgid "Default"
+msgstr "Padrão"
+
+msgid "Direction"
+msgstr "Direção"
+
+msgid "Drag the points. Double-click adds a point, right-click removes one."
+msgstr "Arrasta os pontos. Duplo clique acrescenta um ponto, clique direito remove."
+
+msgid "Effect"
+msgstr "Efeito"
+
+msgid "Everything saved"
+msgstr "Tudo guardado"
+
+msgid "Fan {}"
+msgstr "Ventoinha {}"
+
+msgid "Fans"
+msgstr "Ventoinhas"
+
+msgid "Fans and pump"
+msgstr "Ventoinhas e bomba"
+
+msgid "Identify"
+msgstr "Identificar"
+
+msgid "Images"
+msgstr "Imagens"
+
+msgid "Just one"
+msgstr "Só uma"
+
+msgid "Leave as is"
+msgstr "Não mexer"
+
+msgid "Library · {}"
+msgstr "Biblioteca · {}"
+
+msgid "Lights"
+msgstr "Luzes"
+
+msgid "Loading the curves…"
+msgstr "A carregar as curvas…"
+
+msgid "Loading the lights…"
+msgstr "A carregar as luzes…"
+
+msgid "Loading the screens…"
+msgstr "A carregar os ecrãs…"
+
+msgid "Meteor"
+msgstr "Meteoro"
+
+msgid "Meteor shower"
+msgstr "Chuva de meteoros"
+
+msgid "Off"
+msgstr "Desligado"
+
+msgid "Overview"
+msgstr "Visão geral"
+
+msgid "Pump"
+msgstr "Bomba"
+
+msgid "Radiator"
+msgstr "Radiador"
+
+msgid "Radiator · no screen"
+msgstr "Radiador · sem ecrã"
+
+msgid "Rainbow"
+msgstr "Arco-íris"
+
+msgid "Rainbow morph"
+msgstr "Arco-íris suave"
+
+msgid "Rear"
+msgstr "Traseira"
+
+msgid "Remove"
+msgstr "Remover"
+
+msgid "Revert"
+msgstr "Repor"
+
+msgid "Ripple"
+msgstr "Ondulação"
+
+msgid "Runway"
+msgstr "Pista"
+
+msgid "Same as the others"
+msgstr "Igual às outras"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Save ({})"
+msgstr "Guardar ({})"
+
+msgid "Saving…"
+msgstr "A guardar…"
+
+msgid "Screens"
+msgstr "Ecrãs"
+
+msgid "Set"
+msgstr "Definido"
+
+msgid "Side"
+msgstr "Lateral"
+
+msgid "Speed"
+msgstr "Velocidade"
+
+msgid "Static"
+msgstr "Fixo"
+
+msgid "Stop boost · {}"
+msgstr "Parar boost · {}"
+
+msgid "Tail chasing"
+msgstr "Perseguição"
+
+msgid "Temperatures"
+msgstr "Temperaturas"
+
+msgid "Temperatures on the screen"
+msgstr "Temperaturas no ecrã"
+
+msgid "This fan only"
+msgstr "Só esta ventoinha"
+
+msgid "Use on all zones"
+msgstr "Usar em todas as zonas"
+
+msgid "Use this one"
+msgstr "Usar esta"
+
+msgid "Wave"
+msgstr "Onda"
+
+msgid "a curve needs at least {} points"
+msgstr "uma curva precisa de pelo menos {} pontos"
+
+msgid "active profile: {}"
+msgstr "perfil ativo: {}"
+
+msgid "as it shows on the screen"
+msgstr "tal como fica no ecrã"
+
+msgid "at most {} points"
+msgstr "no máximo {} pontos"
+
+msgid "changes discarded"
+msgstr "alterações descartadas"
+
+msgid "changes every"
+msgstr "muda a cada"
+
+msgid "click another one in the library to change it"
+msgstr "clica noutra na biblioteca para trocar"
+
+msgid "connecting…"
+msgstr "a ligar…"
+
+msgid "copied to the other zones: not saved yet"
+msgstr "copiado para as outras zonas: falta guardar"
+
+msgid "each fan shows its number for 30 s"
+msgstr "cada ventoinha mostra o seu número durante 30 s"
+
+msgid "fast"
+msgstr "rápida"
+
+msgid "kazed is not responding"
+msgstr "kazed não está a responder"
+
+msgid "kazed stopped"
+msgstr "kazed parado"
+
+msgid "medium"
+msgstr "média"
+
+msgid "no file dialog found (kdialog or zenity)"
+msgstr "não encontrei um seletor de ficheiros (kdialog ou zenity)"
+
+msgid "no image"
+msgstr "sem imagem"
+
+msgid "normal"
+msgstr "normal"
+
+msgid "not saved: {}"
+msgstr "não guardado: {}"
+
+msgid "now"
+msgstr "agora"
+
+msgid "now {}° → {}%"
+msgstr "agora {}° → {}%"
+
+msgid "pick it in the library below"
+msgstr "escolhe-a na biblioteca, em baixo"
+
+msgid "pump head ring"
+msgstr "anel da bomba"
+
+msgid "reframe"
+msgstr "enquadrar"
+
+msgid "reframed"
+msgstr "reenquadrada"
+
+msgid "reopening {}"
+msgstr "a reabrir {}"
+
+msgid "running"
+msgstr "a correr"
+
+msgid "saved and applied"
+msgstr "guardado e aplicado"
+
+msgid "saved and applied ({} curve(s))"
+msgstr "guardado e aplicado ({} curva(s))"
+
+msgid "saved: the screens change within seconds"
+msgstr "guardado: os ecrãs mudam dentro de segundos"
+
+msgid "sensor lost: {}"
+msgstr "sensor perdido: {}"
+
+msgid "slow"
+msgstr "lenta"
+
+msgid "soon"
+msgstr "em breve"
+
+msgid "the 3 radiator fans"
+msgstr "as 3 ventoinhas do radiador"
+
+msgid "the 6 TL fans"
+msgstr "as 6 ventoinhas TL"
+
+msgid "the library is empty"
+msgstr "a biblioteca está vazia"
+
+msgid "the library is empty: add an image first"
+msgstr "a biblioteca está vazia: adiciona uma imagem primeiro"
+
+msgid "these settings apply to the {} fans set to \"same as the others\""
+msgstr "estas definições valem para as {} ventoinhas marcadas \"igual às outras\""
+
+msgid "this effect only exists on the TL fans"
+msgstr "este efeito só existe nas ventoinhas TL"
+
+msgid "unexpected reply from kazed"
+msgstr "resposta inesperada do kazed"
+
+msgid "very fast"
+msgstr "muito rápida"
+
+msgid "very slow"
+msgstr "muito lenta"
+
+msgid "{} added; failed: {}"
+msgstr "{} adicionada(s); falhou: {}"
+
+msgid "{} image(s) added"
+msgstr "{} imagem(ns) adicionada(s)"
+
+msgid "{} is chosen on a screen: change it before removing it"
+msgstr "{} está escolhida num ecrã: troca-a antes de a remover"
+
+msgid "{} removed"
+msgstr "{} removida"
+
+msgid "{} unsaved change(s)"
+msgstr "{} alteração(ões) por guardar"
+
+msgid "{} · in rotation"
+msgstr "{} · em rotação"
+
+msgid "↺ Counter-clockwise"
+msgstr "↺ Anti-horário"
+
+msgid "↻ Clockwise"
+msgstr "↻ Horário"
+
+msgid "−15 min"
+msgstr "−15 min"
+
+msgid "−30 min"
+msgstr "−30 min"
+
+msgid "● = settings for that fan only"
+msgstr "● = definições só dessa ventoinha"

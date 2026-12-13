@@ -4,6 +4,7 @@
 slint::include_modules!();
 
 mod curves;
+mod i18n;
 mod lights;
 mod screens;
 
@@ -11,6 +12,7 @@ use std::collections::HashMap;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use i18n::{tr, trf};
 use kaze_core::ipc::{self, History, Request, Response, Status};
 use slint::{Color, ModelRc, SharedString, VecModel, Weak};
 
@@ -23,6 +25,8 @@ fn main() -> anyhow::Result<()> {
     slint::BackendSelector::new().select()?;
     slint::set_xdg_app_id("kaze")?;
     let ui = AppWindow::new()?;
+    i18n::init();
+    ui.set_lang_pt(i18n::is_pt());
     // Optional start page: kaze-app [geral|curvas|ecras|luzes].
     if let Some(page) = std::env::args().nth(1) {
         ui.set_page(match page.as_str() {
@@ -48,6 +52,17 @@ fn main() -> anyhow::Result<()> {
         thread::spawn(move || command(weak, Request::Boost { seconds }));
     });
 
+    let w = ui.as_weak();
+    ui.on_set_lang(move |pt| {
+        i18n::set(pt);
+        if let Some(ui) = w.upgrade() {
+            ui.set_lang_pt(pt);
+            curves::refresh(&ui);
+            screens::refresh(&ui);
+            lights::refresh(&ui);
+        }
+    });
+
     curves::init(&ui);
     screens::init(&ui);
     lights::init(&ui);
@@ -64,7 +79,7 @@ fn command(weak: Weak<AppWindow>, req: Request) {
     let error = match ipc::request(&req) {
         Ok(Response::Ok { .. }) => String::new(),
         Ok(Response::Error { message }) => message,
-        Ok(_) => "resposta inesperada do kazed".into(),
+        Ok(_) => tr("unexpected reply from kazed"),
         Err(e) => format!("{e:#}"),
     };
     let _ = weak.upgrade_in_event_loop(move |ui| ui.set_error(error.into()));
@@ -85,7 +100,7 @@ fn poll(weak: Weak<AppWindow>) {
         let status = match ipc::request(&Request::Status) {
             Ok(Response::Status(s)) => Ok(s),
             Ok(Response::Error { message }) => Err(message),
-            Ok(_) => Err("resposta inesperada do kazed".into()),
+            Ok(_) => Err(tr("unexpected reply from kazed")),
             Err(e) => Err(format!("{e:#}")),
         };
         if status.is_ok() && last_history.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
@@ -145,13 +160,17 @@ impl View {
         let lost: Vec<&str> = s.sensors.iter().filter(|x| x.lost).map(|x| x.name.as_str()).collect();
         let phase = if s.phase.is_empty() { "running" } else { s.phase.as_str() };
         let state = if !lost.is_empty() {
-            (format!("sensor perdido: {}", lost.iter().map(|n| sensor_label(n)).collect::<Vec<_>>().join(", ")), rgb(0xf87171))
+            (trf("sensor lost: {}", &[&lost.iter().map(|n| sensor_label(n)).collect::<Vec<_>>().join(", ")]), rgb(0xf87171))
         } else if phase != "running" {
-            (phase.to_string(), rgb(0xfbbf24))
+            let text = match phase.strip_prefix("reopening ") {
+                Some(what) => trf("reopening {}", &[&what]),
+                None => tr(phase),
+            };
+            (text, rgb(0xfbbf24))
         } else if let Some(left) = s.boost_left_s {
             (format!("boost · {}", mmss(left)), rgb(0xfbbf24))
         } else {
-            ("normal".into(), rgb(0x4ade80))
+            (tr("normal"), rgb(0x4ade80))
         };
 
         let profiles = order_profiles(&s.profiles);
@@ -198,7 +217,7 @@ fn apply(ui: &AppWindow, view: Result<View, String>) {
         Err(reason) => {
             ui.set_online(false);
             ui.set_offline_reason(reason.clone().into());
-            ui.set_state_text("kazed parado".into());
+            ui.set_state_text(tr("kazed stopped").into());
             ui.set_state_color(rgb(0xf87171));
             curves::set_offline(ui, &reason);
             return;
@@ -227,8 +246,8 @@ fn apply(ui: &AppWindow, view: Result<View, String>) {
     ui.set_y_min(v.axis.2.into());
     ui.set_boosting(v.boost_left.is_some());
     ui.set_boost_text(match v.boost_left {
-        Some(left) => format!("Parar boost · {}", mmss(left)).into(),
-        None => "Boost 10 min".into(),
+        Some(left) => trf("Stop boost · {}", &[&mmss(left)]).into(),
+        None => tr("Boost 10 min").into(),
     });
     ui.set_state_text(v.state.0.into());
     ui.set_state_color(v.state.1);
@@ -285,7 +304,7 @@ fn order_profiles(names: &[String]) -> Vec<String> {
 
 fn sensor_label(n: &str) -> String {
     match n {
-        "coolant" => "Líquido".into(),
+        "coolant" => tr("Coolant"),
         "cpu" => "CPU".into(),
         "gpu" => "GPU".into(),
         other => other.into(),
@@ -303,11 +322,11 @@ fn sensor_color(n: &str) -> Color {
 
 fn output_label(n: &str) -> String {
     match n {
-        "radiator" => "Radiador".into(),
-        "front" => "Frente".into(),
-        "bottom" => "Baixo".into(),
-        "rear" => "Trás".into(),
-        "pump" => "Bomba".into(),
+        "radiator" => tr("Radiator"),
+        "front" => tr("Side"),
+        "bottom" => tr("Bottom"),
+        "rear" => tr("Rear"),
+        "pump" => tr("Pump"),
         other => other.into(),
     }
 }
@@ -321,6 +340,26 @@ fn profile_label(p: &str) -> String {
             let mut c = other.chars();
             c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
         }
+    }
+}
+
+/// A status line under a page: text and tone.
+#[derive(Clone, Default)]
+pub struct Msg {
+    pub text: String,
+    /// 0 info, 1 done, 2 problem.
+    pub kind: i32,
+}
+
+impl Msg {
+    pub fn info(t: impl Into<String>) -> Self {
+        Msg { text: t.into(), kind: 0 }
+    }
+    pub fn ok(t: impl Into<String>) -> Self {
+        Msg { text: t.into(), kind: 1 }
+    }
+    pub fn bad(t: impl Into<String>) -> Self {
+        Msg { text: t.into(), kind: 2 }
     }
 }
 

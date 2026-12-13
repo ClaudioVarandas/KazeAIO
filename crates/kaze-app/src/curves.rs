@@ -8,7 +8,8 @@ use kaze_core::curve::Curve;
 use kaze_core::ipc::{self, CurvesInfo, Request, Response};
 use slint::{ComponentHandle, Weak};
 
-use crate::{model, profile_label, sensor_label, strings, AppWindow, CurveItem, CurvePoint, Tick};
+use crate::i18n::{tr, trf};
+use crate::{model, profile_label, sensor_label, strings, AppWindow, CurveItem, CurvePoint, Msg, Tick};
 
 const MIN_POINTS: usize = 2;
 const MAX_POINTS: usize = 10;
@@ -29,7 +30,7 @@ struct Editor {
     active_profile: Option<String>,
     temps: HashMap<String, f32>,
     saving: bool,
-    message: (String, bool),
+    message: Msg,
     /// The user picked a profile tab; until then, follow the active one.
     picked: bool,
 }
@@ -67,7 +68,7 @@ impl Editor {
         } else {
             self.edits.insert(key, pts);
         }
-        self.message = (String::new(), false);
+        self.message = Msg::default();
     }
 
     /// x range for the selected curve: by sensor, widened to fit every
@@ -126,7 +127,7 @@ pub fn init(ui: &AppWindow) {
             let mut pts = e.points();
             let t = t.round();
             if pts.len() >= MAX_POINTS {
-                e.message = (format!("no máximo {MAX_POINTS} pontos"), true);
+                e.message = Msg::bad(trf("at most {} points", &[&MAX_POINTS]));
                 return;
             }
             if pts.iter().any(|q| (q[0] - t).abs() < 1.0) {
@@ -145,7 +146,7 @@ pub fn init(ui: &AppWindow) {
                 return;
             }
             if pts.len() <= MIN_POINTS {
-                e.message = (format!("uma curva precisa de pelo menos {MIN_POINTS} pontos"), true);
+                e.message = Msg::bad(trf("a curve needs at least {} points", &[&MIN_POINTS]));
                 return;
             }
             pts.remove(i as usize);
@@ -171,7 +172,7 @@ pub fn init(ui: &AppWindow) {
     ui.on_c_revert(move || {
         edit(&w, |e| {
             e.edits.clear();
-            e.message = ("alterações descartadas".into(), false);
+            e.message = Msg::info(tr("changes discarded"));
             e.fit_range();
         })
     });
@@ -202,7 +203,7 @@ fn save(w: Weak<AppWindow>, edits: Vec<(Key, Vec<[f32; 2]>)>) {
                 break;
             }
             Ok(_) => {
-                error = Some("resposta inesperada do kazed".into());
+                error = Some(tr("unexpected reply from kazed"));
                 break;
             }
             Err(e) => {
@@ -222,8 +223,8 @@ fn save(w: Weak<AppWindow>, edits: Vec<(Key, Vec<[f32; 2]>)>) {
                 e.info = Some(info);
             }
             e.message = match error {
-                Some(m) => (format!("não guardado: {m}"), true),
-                None => (format!("guardado e aplicado ({} curva{})", done.len(), if done.len() == 1 { "" } else { "s" }), false),
+                Some(m) => Msg::bad(trf("not saved: {}", &[&m])),
+                None => Msg::ok(trf("saved and applied ({} curve(s))", &[&done.len()])),
             };
         });
         refresh(&ui);
@@ -234,7 +235,7 @@ pub fn fetch() -> Result<CurvesInfo, String> {
     match ipc::request(&Request::Curves) {
         Ok(Response::Curves(c)) => Ok(c),
         Ok(Response::Error { message }) => Err(message),
-        Ok(_) => Err("resposta inesperada do kazed".into()),
+        Ok(_) => Err(tr("unexpected reply from kazed")),
         Err(e) => Err(format!("{e:#}")),
     }
 }
@@ -282,7 +283,7 @@ pub fn set_live(ui: &AppWindow, active_profile: Option<String>, temps: HashMap<S
 pub fn set_offline(ui: &AppWindow, reason: &str) {
     ED.with_borrow_mut(|e| {
         if e.info.is_none() {
-            e.message = (reason.to_string(), true);
+            e.message = Msg::bad(reason);
         }
     });
     refresh(ui);
@@ -295,11 +296,11 @@ fn edit(w: &Weak<AppWindow>, f: impl FnOnce(&mut Editor)) {
     }
 }
 
-fn refresh(ui: &AppWindow) {
+pub fn refresh(ui: &AppWindow) {
     ED.with_borrow(|e| {
         ui.set_c_loaded(e.info.is_some());
-        ui.set_c_message(e.message.0.clone().into());
-        ui.set_c_message_bad(e.message.1);
+        ui.set_c_message(e.message.text.clone().into());
+        ui.set_c_message_kind(e.message.kind);
         ui.set_c_saving(e.saving);
         ui.set_c_dirty_count(e.edits.len() as i32);
         let Some(info) = &e.info else { return };
@@ -364,7 +365,7 @@ fn refresh(ui: &AppWindow) {
                 ui.set_c_has_now(true);
                 ui.set_c_now_t(t.clamp(lo, hi));
                 ui.set_c_now_p(p);
-                ui.set_c_now_label(format!("agora {t:.0}° → {p:.0}%").into());
+                ui.set_c_now_label(trf("now {}° → {}%", &[&format!("{t:.0}"), &format!("{p:.0}")]).into());
             }
             _ => ui.set_c_has_now(false),
         }
@@ -377,10 +378,10 @@ fn curve_rank(n: &str) -> usize {
 
 fn curve_label(n: &str) -> String {
     match n {
-        "radiator" => "Radiador".into(),
-        "pump" => "Bomba".into(),
-        "case_gpu" => "Caixa · GPU".into(),
-        "case_cpu" => "Caixa · CPU".into(),
+        "radiator" => tr("Radiator"),
+        "pump" => tr("Pump"),
+        "case_gpu" => tr("Case · GPU"),
+        "case_cpu" => tr("Case · CPU"),
         other => other.into(),
     }
 }

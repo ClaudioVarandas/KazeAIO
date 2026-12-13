@@ -16,7 +16,8 @@ use kaze_core::ipc::{self, Request, Response};
 use kaze_core::render::{self, Align};
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Weak};
 
-use crate::{model, sensor_label, AppWindow, Chip, FanSpot, Thumb};
+use crate::i18n::{tr, trf};
+use crate::{model, sensor_label, AppWindow, Chip, FanSpot, Msg, Thumb};
 
 const ROTATIONS: [(u64, &str); 4] = [(60, "1 min"), (300, "5 min"), (900, "15 min"), (3600, "1 h")];
 const THUMB_PX: u32 = 216;
@@ -46,12 +47,12 @@ enum Sel {
 /// case drawing (the 3 radiator fans have no screen). Confirmed with
 /// `kaze identify`: the "Lateral" column stands at the back, right side.
 const FANS: [(u8, u8, &str, f32, f32); 6] = [
-    (1, 1, "Traseira", 0.15, 0.36),
-    (2, 1, "Lateral", 0.85, 0.27),
-    (2, 2, "Lateral", 0.85, 0.52),
-    (2, 3, "Lateral", 0.85, 0.77),
-    (3, 1, "Baixo", 0.36, 0.86),
-    (3, 2, "Baixo", 0.58, 0.86),
+    (1, 1, "Rear", 0.15, 0.36),
+    (2, 1, "Side", 0.85, 0.27),
+    (2, 2, "Side", 0.85, 0.52),
+    (2, 3, "Side", 0.85, 0.77),
+    (3, 1, "Bottom", 0.36, 0.86),
+    (3, 2, "Bottom", 0.58, 0.86),
 ];
 const AIO_SPOT: (f32, f32) = (0.47, 0.47);
 
@@ -68,7 +69,7 @@ struct St {
     confirm_remove: bool,
     sensors: Vec<(String, Option<f32>)>,
     busy: bool,
-    message: (String, bool),
+    message: Msg,
     preview_tx: Option<Sender<PreviewJob>>,
     last_job: Option<PreviewJob>,
     preview_caption: String,
@@ -131,7 +132,7 @@ impl St {
         } else {
             self.edits.insert(t, cfg);
         }
-        self.message = (String::new(), false);
+        self.message = Msg::default();
     }
 
     fn change(&mut self, f: impl FnOnce(&mut ScreenCfg)) {
@@ -162,7 +163,7 @@ impl St {
                 self.removed.insert(t);
             }
         }
-        self.message = (String::new(), false);
+        self.message = Msg::default();
     }
 
     fn dirty(&self, t: ScreenTarget) -> bool {
@@ -214,10 +215,10 @@ pub fn init(ui: &AppWindow) {
         thread::spawn(move || {
             let r = match ipc::request(&Request::IdentifyScreens { seconds: 30 }) {
                 Ok(Response::Ok { .. }) => {
-                    Ok((None, "cada ventoinha mostra o seu número durante 30 s".to_string()))
+                    Ok((None, tr("each fan shows its number for 30 s")))
                 }
                 Ok(Response::Error { message }) => Err(message),
-                Ok(_) => Err("resposta inesperada do kazed".into()),
+                Ok(_) => Err(tr("unexpected reply from kazed")),
                 Err(e) => Err(format!("{e:#}")),
             };
             report(&w, r);
@@ -237,7 +238,7 @@ pub fn init(ui: &AppWindow) {
                 }
             });
             if single && St::single_file(&s.current()).is_none() {
-                s.message = ("a biblioteca está vazia: adiciona uma imagem primeiro".into(), true);
+                s.message = Msg::bad(tr("the library is empty: add an image first"));
             }
         })
     });
@@ -299,7 +300,7 @@ pub fn init(ui: &AppWindow) {
             _ => Align::Center,
         };
         let Some(name) = ST.with_borrow(|s| s.picked.clone()) else { return };
-        library_job(&w, move || images::reframe(&lib_dir(), &name, align).map(|()| (None, "reenquadrada".to_string())));
+        library_job(&w, move || images::reframe(&lib_dir(), &name, align).map(|()| (None, tr("reframed"))));
     });
     let w = ui.as_weak();
     ui.on_s_remove_picked(move || {
@@ -324,11 +325,11 @@ pub fn init(ui: &AppWindow) {
         if used {
             edit(&w, |s| {
                 s.picked = Some(name.clone());
-                s.message = (format!("{name} está escolhida num ecrã: troca-a antes de a remover"), true);
+                s.message = Msg::bad(trf("{} is chosen on a screen: change it before removing it", &[&name]));
             });
             return;
         }
-        library_job(&w, move || images::remove(&lib_dir(), &name).map(|_| (None, format!("{name} removida"))));
+        library_job(&w, move || images::remove(&lib_dir(), &name).map(|_| (None, trf("{} removed", &[&name]))));
     });
     let w = ui.as_weak();
     ui.on_s_add_images(move || {
@@ -353,9 +354,9 @@ pub fn init(ui: &AppWindow) {
                 }
             }
             let msg = if errors.is_empty() {
-                Ok((last, format!("{ok} imagem(ns) adicionada(s)")))
+                Ok((last, trf("{} image(s) added", &[&ok])))
             } else {
-                Err(format!("{ok} adicionada(s); falhou: {}", errors.join("; ")))
+                Err(trf("{} added; failed: {}", &[&ok, &errors.join("; ")]))
             };
             rescan(&w, true);
             report(&w, msg);
@@ -366,7 +367,7 @@ pub fn init(ui: &AppWindow) {
         edit(&w, |s| {
             s.edits.clear();
             s.removed.clear();
-            s.message = ("alterações descartadas".into(), false);
+            s.message = Msg::info(tr("changes discarded"));
         })
     });
     let w = ui.as_weak();
@@ -398,7 +399,7 @@ fn save(w: Weak<AppWindow>, edits: Vec<ScreenCfg>, removed: Vec<ScreenTarget>) {
                 break;
             }
             Ok(_) => {
-                error = Some("resposta inesperada do kazed".into());
+                error = Some(tr("unexpected reply from kazed"));
                 break;
             }
             Err(e) => {
@@ -419,8 +420,8 @@ fn save(w: Weak<AppWindow>, edits: Vec<ScreenCfg>, removed: Vec<ScreenTarget>) {
                 s.saved = saved;
             }
             s.message = match error {
-                Some(m) => (format!("não guardado: {m}"), true),
-                None => ("guardado: os ecrãs mudam dentro de segundos".into(), false),
+                Some(m) => Msg::bad(trf("not saved: {}", &[&m])),
+                None => Msg::ok(tr("saved: the screens change within seconds")),
             };
         });
         refresh(&ui);
@@ -431,7 +432,7 @@ pub fn fetch() -> Result<Vec<ScreenCfg>, String> {
     match ipc::request(&Request::Screens) {
         Ok(Response::Screens { screens }) => Ok(screens),
         Ok(Response::Error { message }) => Err(message),
-        Ok(_) => Err("resposta inesperada do kazed".into()),
+        Ok(_) => Err(tr("unexpected reply from kazed")),
         Err(e) => Err(format!("{e:#}")),
     }
 }
@@ -466,9 +467,9 @@ fn report(w: &Weak<AppWindow>, r: Result<(Option<String>, String), String>) {
                     if pick.is_some() {
                         s.picked = pick;
                     }
-                    s.message = (msg, false);
+                    s.message = Msg::ok(msg);
                 }
-                Err(e) => s.message = (e, true),
+                Err(e) => s.message = Msg::bad(e),
             }
         });
         refresh(&ui);
@@ -522,9 +523,10 @@ fn mtime(p: &Path) -> Option<SystemTime> {
 /// KDE's file dialog, or GNOME's.
 fn pick_files() -> Result<Vec<PathBuf>, String> {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
-    let filter = "Imagens (*.jpg *.jpeg *.png *.webp *.JPG *.JPEG *.PNG *.WEBP)";
+    let filter = format!("{} (*.jpg *.jpeg *.png *.webp *.JPG *.JPEG *.PNG *.WEBP)", tr("Images"));
+    let title = tr("Add images");
     let out = std::process::Command::new("kdialog")
-        .args(["--title", "Adicionar imagens", "--multiple", "--separate-output", "--getopenfilename", &home, filter])
+        .args(["--title", &title, "--multiple", "--separate-output", "--getopenfilename", &home, &filter])
         .output()
         .or_else(|_| {
             std::process::Command::new("zenity")
@@ -532,12 +534,12 @@ fn pick_files() -> Result<Vec<PathBuf>, String> {
                     "--file-selection",
                     "--multiple",
                     "--separator=\n",
-                    "--title=Adicionar imagens",
-                    "--file-filter=Imagens | *.jpg *.jpeg *.png *.webp *.JPG *.JPEG *.PNG *.WEBP",
+                    &format!("--title={title}"),
+                    &format!("--file-filter={} | *.jpg *.jpeg *.png *.webp *.JPG *.JPEG *.PNG *.WEBP", tr("Images")),
                 ])
                 .output()
         })
-        .map_err(|_| "não encontrei um seletor de ficheiros (kdialog ou zenity)".to_string())?;
+        .map_err(|_| tr("no file dialog found (kdialog or zenity)"))?;
     // Exit code 1: cancelled.
     Ok(String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.is_empty()).map(PathBuf::from).collect())
 }
@@ -573,19 +575,19 @@ fn edit(w: &Weak<AppWindow>, f: impl FnOnce(&mut St)) {
 
 fn sel_label(sel: Sel) -> (String, String) {
     match sel {
-        Sel::Aio => ("Bomba".into(), "ecrã do AIO · 480×480".into()),
+        Sel::Aio => (tr("Pump"), tr("AIO screen · 480×480")),
         Sel::Fan(p, f) => {
             let place = FANS.iter().find(|x| x.0 == p && x.1 == f).map_or("", |x| x.2);
-            (format!("Ventoinha {p}-{f}"), format!("{place} · 400×400"))
+            (trf("Fan {}", &[&format!("{p}-{f}")]), format!("{} · 400×400", tr(place)))
         }
     }
 }
 
-fn refresh(ui: &AppWindow) {
+pub fn refresh(ui: &AppWindow) {
     ST.with_borrow_mut(|s| {
         ui.set_s_loaded(s.saved.is_some());
-        ui.set_s_message(s.message.0.clone().into());
-        ui.set_s_message_bad(s.message.1);
+        ui.set_s_message(s.message.text.clone().into());
+        ui.set_s_message_kind(s.message.kind);
         ui.set_s_busy(s.busy);
         ui.set_s_dirty_count((s.edits.len() + s.removed.len()) as i32);
         ui.set_s_confirm_remove(s.confirm_remove);
@@ -616,7 +618,7 @@ fn refresh(ui: &AppWindow) {
         let aio_img = thumb(&aio);
         spots.push(FanSpot {
             key: "aio".into(),
-            label: "Bomba".into(),
+            label: tr("Pump").into(),
             x: AIO_SPOT.0,
             y: AIO_SPOT.1,
             has_image: aio_img.is_some(),
@@ -659,7 +661,7 @@ fn refresh(ui: &AppWindow) {
         ui.set_s_own(own);
         ui.set_s_shared_note(
             if is_fan && !own {
-                format!("estas definições valem para as {} ventoinhas marcadas \"igual às outras\"", followers.len())
+                trf("these settings apply to the {} fans set to \"same as the others\"", &[&followers.len()])
             } else {
                 String::new()
             }
@@ -708,9 +710,9 @@ fn refresh(ui: &AppWindow) {
             })
             .collect();
         let caption = match (&shown, &single) {
-            (None, _) => "a biblioteca está vazia".to_string(),
-            (Some(_), Some(_)) => "tal como fica no ecrã".to_string(),
-            (Some(n), None) => format!("{n} · em rotação"),
+            (None, _) => tr("the library is empty"),
+            (Some(_), Some(_)) => tr("as it shows on the screen"),
+            (Some(n), None) => trf("{} · in rotation", &[n]),
         };
         if caption != s.preview_caption {
             s.preview_caption = caption.clone();

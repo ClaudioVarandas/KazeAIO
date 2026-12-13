@@ -10,32 +10,33 @@ use kaze_core::config::{RgbCfg, RgbScopeCfg, RgbTarget};
 use kaze_core::ipc::{self, Request, Response};
 use slint::{Color, ComponentHandle, Weak};
 
-use crate::{model, rgb, AppWindow, Chip, LightZone};
+use crate::i18n::{tr, trf};
+use crate::{model, rgb, AppWindow, Chip, LightZone, Msg};
 
 /// The zones this page edits (whole zone, scope `all`).
 const ZONES: [(RgbTarget, &str, &str); 3] = [
-    (RgbTarget::AllTl, "Ventoinhas", "as 6 ventoinhas TL"),
-    (RgbTarget::AioPump, "Bomba", "anel da bomba"),
-    (RgbTarget::AioFans, "Radiador", "as 3 ventoinhas do radiador"),
+    (RgbTarget::AllTl, "Fans", "the 6 TL fans"),
+    (RgbTarget::AioPump, "Pump", "pump head ring"),
+    (RgbTarget::AioFans, "Radiator", "the 3 radiator fans"),
 ];
 
 /// Effects every zone has (the AIO firmware knows only these).
 const COMMON: [(&str, &str); 7] = [
-    ("off", "Desligado"),
-    ("static", "Fixo"),
-    ("breathing", "Respirar"),
-    ("runway", "Pista"),
-    ("meteor", "Meteoro"),
-    ("rainbow", "Arco-íris"),
-    ("rainbow_morph", "Arco-íris suave"),
+    ("off", "Off"),
+    ("static", "Static"),
+    ("breathing", "Breathing"),
+    ("runway", "Runway"),
+    ("meteor", "Meteor"),
+    ("rainbow", "Rainbow"),
+    ("rainbow_morph", "Rainbow morph"),
 ];
 /// Extra TL fan effects worth offering (the firmware has more).
 const TL_EXTRA: [(&str, &str); 5] = [
-    ("color_cycle", "Ciclo de cores"),
-    ("tail_chasing", "Perseguição"),
-    ("wave", "Onda"),
-    ("meteor_shower", "Chuva de meteoros"),
-    ("ripple", "Ondulação"),
+    ("color_cycle", "Colour cycle"),
+    ("tail_chasing", "Tail chasing"),
+    ("wave", "Wave"),
+    ("meteor_shower", "Meteor shower"),
+    ("ripple", "Ripple"),
 ];
 /// Effects that ignore the colours.
 const RAINBOWS: [&str; 3] = ["rainbow", "rainbow_morph", "color_cycle"];
@@ -46,9 +47,10 @@ const PALETTE: [&str; 12] = [
     "#ff0028", "#ff5a00", "#ffb000", "#ffe600", "#3dff5a", "#00e5c8", "#00a8ff", "#2a4dff", "#8a00ff",
     "#d600ff", "#ff3da8", "#ffffff",
 ];
-const SPEEDS: [&str; 5] = ["muito lenta", "lenta", "média", "rápida", "muito rápida"];
+const SPEEDS: [&str; 5] = ["very slow", "slow", "medium", "fast", "very fast"];
 const LEVELS: [&str; 5] = ["20%", "40%", "60%", "80%", "100%"];
-const DIRECTIONS: [(&str, &str); 3] = [("", "Padrão"), ("clockwise", "↻ Horário"), ("counter_clockwise", "↺ Anti-horário")];
+const DIRECTIONS: [(&str, &str); 3] =
+    [("", "Default"), ("clockwise", "↻ Clockwise"), ("counter_clockwise", "↺ Counter-clockwise")];
 
 type Key = (RgbTarget, RgbScopeCfg);
 
@@ -59,7 +61,7 @@ struct St {
     zone: usize,
     slot: usize,
     busy: bool,
-    message: (String, bool),
+    message: Msg,
 }
 
 thread_local! {
@@ -99,7 +101,7 @@ impl St {
         } else {
             self.edits.insert(k, cfg);
         }
-        self.message = (String::new(), false);
+        self.message = Msg::default();
     }
 
     fn change(&mut self, f: impl FnOnce(&mut RgbCfg)) {
@@ -125,7 +127,7 @@ fn modes(t: RgbTarget) -> Vec<(&'static str, &'static str)> {
 }
 
 fn mode_label(mode: &str) -> String {
-    COMMON.iter().chain(TL_EXTRA.iter()).find(|(k, _)| *k == mode).map_or(mode.to_string(), |(_, l)| l.to_string())
+    COMMON.iter().chain(TL_EXTRA.iter()).find(|(k, _)| *k == mode).map_or(mode.to_string(), |(_, l)| tr(l))
 }
 
 fn hex(c: &str) -> Color {
@@ -250,11 +252,9 @@ pub fn init(ui: &AppWindow) {
                 n += 1;
             }
             s.message = if n == 0 {
-                ("este efeito só existe nas ventoinhas TL".into(), true)
-            } else if common {
-                ("copiado para as outras zonas: falta guardar".into(), false)
+                Msg::bad(tr("this effect only exists on the TL fans"))
             } else {
-                ("copiado".into(), false)
+                Msg::info(tr("copied to the other zones: not saved yet"))
             };
         })
     });
@@ -262,7 +262,7 @@ pub fn init(ui: &AppWindow) {
     ui.on_l_revert(move || {
         edit(&w, |s| {
             s.edits.clear();
-            s.message = ("alterações descartadas".into(), false);
+            s.message = Msg::info(tr("changes discarded"));
         })
     });
     let w = ui.as_weak();
@@ -291,7 +291,7 @@ fn save(w: Weak<AppWindow>, edits: Vec<RgbCfg>) {
                 break;
             }
             Ok(_) => {
-                error = Some("resposta inesperada do kazed".into());
+                error = Some(tr("unexpected reply from kazed"));
                 break;
             }
             Err(e) => {
@@ -311,8 +311,8 @@ fn save(w: Weak<AppWindow>, edits: Vec<RgbCfg>) {
                 s.saved = saved;
             }
             s.message = match error {
-                Some(m) => (format!("não guardado: {m}"), true),
-                None => ("guardado e aplicado".into(), false),
+                Some(m) => Msg::bad(trf("not saved: {}", &[&m])),
+                None => Msg::ok(tr("saved and applied")),
             };
         });
         refresh(&ui);
@@ -323,7 +323,7 @@ pub fn fetch() -> Result<Vec<RgbCfg>, String> {
     match ipc::request(&Request::Rgb) {
         Ok(Response::Rgb { rgb }) => Ok(rgb),
         Ok(Response::Error { message }) => Err(message),
-        Ok(_) => Err("resposta inesperada do kazed".into()),
+        Ok(_) => Err(tr("unexpected reply from kazed")),
         Err(e) => Err(format!("{e:#}")),
     }
 }
@@ -341,14 +341,14 @@ fn edit(w: &Weak<AppWindow>, f: impl FnOnce(&mut St)) {
 }
 
 fn chips<'a>(items: impl Iterator<Item = (String, &'a str, bool)>) -> slint::ModelRc<Chip> {
-    model(items.map(|(k, l, on)| Chip { key: k.into(), label: l.into(), on }))
+    model(items.map(|(k, l, on)| Chip { key: k.into(), label: tr(l).into(), on }))
 }
 
-fn refresh(ui: &AppWindow) {
+pub fn refresh(ui: &AppWindow) {
     ST.with_borrow_mut(|s| {
         ui.set_l_loaded(s.saved.is_some());
-        ui.set_l_message(s.message.0.clone().into());
-        ui.set_l_message_bad(s.message.1);
+        ui.set_l_message(s.message.text.clone().into());
+        ui.set_l_message_kind(s.message.kind);
         ui.set_l_busy(s.busy);
         ui.set_l_dirty_count(s.edits.len() as i32);
         if s.saved.is_none() {
@@ -357,7 +357,7 @@ fn refresh(ui: &AppWindow) {
         let advanced = s.advanced();
         ui.set_l_note(
             if advanced > 0 {
-                format!("+ {advanced} regra(s) avançada(s) no config.toml (por porta ou por anel), mantidas como estão")
+                trf("+ {} advanced rule(s) in config.toml (per port or per ring), kept as they are", &[&advanced])
             } else {
                 String::new()
             }
@@ -367,8 +367,8 @@ fn refresh(ui: &AppWindow) {
             let c = s.entry(t);
             let speed = if STILL.contains(&c.mode.as_str()) { 0 } else { c.speed as i32 + 1 };
             LightZone {
-                label: label.into(),
-                detail: detail.into(),
+                label: tr(label).into(),
+                detail: tr(detail).into(),
                 mode: mode_label(&c.mode).into(),
                 dots: model(dots(&c).into_iter()),
                 spin: if matches!(c.mode.as_str(), "off" | "static" | "breathing") { 0 } else { speed },
@@ -400,6 +400,6 @@ fn refresh(ui: &AppWindow) {
         let d = c.direction.clone().unwrap_or_default();
         ui.set_l_directions(chips(DIRECTIONS.iter().map(|(k, l)| (k.to_string(), *l, *k == d))));
         let common = COMMON.iter().any(|(k, _)| *k == m);
-        ui.set_l_copy_text(if common { "Usar em todas as zonas" } else { "" }.into());
+        ui.set_l_copy_text(if common { tr("Use on all zones") } else { String::new() }.into());
     });
 }

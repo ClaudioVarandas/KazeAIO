@@ -146,7 +146,7 @@ component NavItem inherits Rectangle {
             color: !root.enabled ? Palette.muted.with-alpha(0.45) : root.active ? Palette.text : Palette.muted;
         }
         if !root.enabled: Text {
-            text: "em breve";
+            text: @tr("soon");
             vertical-alignment: center;
             font-size: 11px;
             color: Palette.muted.with-alpha(0.45);
@@ -215,29 +215,121 @@ component Bar inherits Rectangle {
     }
 }
 
-component PillButton inherits Rectangle {
+/// Compact button for the action bar: primary (filled accent) or secondary.
+component ActionButton inherits Rectangle {
     in property <string> text;
-    in property <color> tint: Palette.text;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    in property <color> accent;
     callback clicked;
-    height: 34px;
-    min-width: label.preferred-width + 28px;
-    border-radius: 17px;
-    background: ta.pressed ? root.tint.with-alpha(0.28) : ta.has-hover ? root.tint.with-alpha(0.2) : root.tint.with-alpha(0.12);
-    border-width: 1px;
-    border-color: root.tint.with-alpha(0.35);
+
+    height: 30px;
+    min-width: abl.preferred-width + 26px;
+    border-radius: 8px;
+    background: !root.enabled ? #ffffff06
+        : root.primary ? (aba.pressed ? root.accent.darker(0.25) : aba.has-hover ? root.accent.brighter(0.12) : root.accent)
+        : (aba.pressed ? #ffffff22 : aba.has-hover ? #ffffff16 : #ffffff0c);
+    border-width: root.primary && root.enabled ? 0px : 1px;
+    border-color: root.danger && root.enabled ? Palette.bad.with-alpha(0.5) : Palette.line;
     animate background { duration: 120ms; }
-    label := Text {
+    abl := Text {
         text: root.text;
-        color: root.tint;
-        font-size: 13px;
+        color: !root.enabled ? Palette.muted.with-alpha(0.55) : root.primary ? #ffffff : root.danger ? Palette.bad : Palette.text;
+        font-size: 12px;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    ta := TouchArea {
-        mouse-cursor: pointer;
+    aba := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => {
             root.clicked();
+        }
+    }
+}
+
+/// Bottom bar on the editing pages: status on the left (the last message,
+/// else whether there are unsaved changes), actions on the right.
+component ActionBar inherits Rectangle {
+    in property <string> message;
+    /// 0 info, 1 done, 2 problem.
+    in property <int> kind;
+    in property <int> dirty-count;
+    in property <bool> busy;
+    in property <string> extra-text;
+    in property <color> accent;
+    callback save();
+    callback revert();
+    callback extra();
+
+    property <color> tone: root.kind == 2 ? Palette.bad
+        : root.message != "" && root.kind == 1 ? Palette.ok
+        : root.dirty-count > 0 ? Palette.warn
+        : root.message != "" ? Palette.muted : Palette.ok;
+
+    height: 46px;
+    border-radius: 10px;
+    background: Palette.panel;
+    border-width: 1px;
+    border-color: Palette.line;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 8px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.tone;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.message != "" ? root.message
+                : root.dirty-count > 0 ? @tr("{} unsaved change(s)", root.dirty-count)
+                : @tr("Everything saved");
+            color: root.kind == 2 ? Palette.bad : root.message != "" || root.dirty-count > 0 ? Palette.text : Palette.muted;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.extra-text != "": VerticalLayout {
+            alignment: center;
+            ActionButton {
+                text: root.extra-text;
+                accent: root.accent;
+                clicked => {
+                    root.extra();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            ActionButton {
+                text: @tr("Revert");
+                enabled: root.dirty-count > 0 && !root.busy;
+                accent: root.accent;
+                clicked => {
+                    root.revert();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            ActionButton {
+                primary: true;
+                text: root.busy ? @tr("Saving…") : root.dirty-count > 1 ? @tr("Save ({})", root.dirty-count) : @tr("Save");
+                enabled: root.dirty-count > 0 && !root.busy;
+                accent: root.accent;
+                clicked => {
+                    root.save();
+                }
+            }
         }
     }
 }
@@ -301,6 +393,7 @@ component Chart inherits Rectangle {
                     viewbox-y: 0;
                     viewbox-width: 1000;
                     viewbox-height: 100;
+                    fit: fill;
                     commands: l.commands;
                     stroke: l.tint;
                     stroke-width: 2px;
@@ -311,18 +404,18 @@ component Chart inherits Rectangle {
         HorizontalLayout {
             padding-left: 44px;
             Text {
-                text: "−30 min";
+                text: @tr("−30 min");
                 color: Palette.muted;
                 font-size: 11px;
             }
             Text {
-                text: "−15 min";
+                text: @tr("−15 min");
                 color: Palette.muted;
                 font-size: 11px;
                 horizontal-alignment: center;
             }
             Text {
-                text: "agora";
+                text: @tr("now");
                 color: Palette.muted;
                 font-size: 11px;
                 horizontal-alignment: right;
@@ -409,6 +502,7 @@ component CurveEditor inherits Rectangle {
                     height: parent.height;
                     viewbox-width: 1000;
                     viewbox-height: 1000;
+                    fit: fill;
                     commands: root.fill-path;
                     fill: root.accent.with-alpha(0.12);
                     visible: root.fill-path != "";
@@ -418,6 +512,7 @@ component CurveEditor inherits Rectangle {
                     height: parent.height;
                     viewbox-width: 1000;
                     viewbox-height: 1000;
+                    fit: fill;
                     commands: root.line-path;
                     stroke: root.accent;
                     stroke-width: 2.5px;
@@ -545,7 +640,7 @@ component CurvesPage inherits VerticalLayout {
     in property <int> dirty-count;
     in property <bool> saving;
     in property <string> message;
-    in property <bool> message-bad;
+    in property <int> message-kind;
     in property <bool> loaded;
     in property <color> accent;
 
@@ -559,14 +654,14 @@ component CurvesPage inherits VerticalLayout {
     callback revert();
 
     padding: 24px;
-    spacing: 16px;
+    spacing: 12px;
 
     HorizontalLayout {
         spacing: 16px;
         VerticalLayout {
             alignment: center;
             Text {
-                text: "Curvas";
+                text: @tr("Curves");
                 font-size: 22px;
                 font-weight: 700;
                 color: Palette.text;
@@ -585,7 +680,7 @@ component CurvesPage inherits VerticalLayout {
                 }
             }
             Text {
-                text: root.edit-profile == "" ? "" : "perfil ativo: " + root.active-profile-label;
+                text: root.edit-profile == "" ? "" : @tr("active profile: {}", root.active-profile-label);
                 color: Palette.muted;
                 font-size: 11px;
                 horizontal-alignment: right;
@@ -596,7 +691,7 @@ component CurvesPage inherits VerticalLayout {
     if !root.loaded: Card {
         vertical-stretch: 1;
         Placeholder {
-            title: "A carregar as curvas…";
+            title: @tr("Loading the curves…");
             body: root.message;
         }
     }
@@ -658,7 +753,7 @@ component CurvesPage inherits VerticalLayout {
             }
             Rectangle { }
             Text {
-                text: "Arrasta os pontos. Duplo clique acrescenta um ponto, clique direito remove.";
+                text: @tr("Drag the points. Double-click adds a point, right-click removes one.");
                 color: Palette.muted;
                 font-size: 11px;
                 wrap: word-wrap;
@@ -698,34 +793,20 @@ component CurvesPage inherits VerticalLayout {
                     }
                 }
             }
-            HorizontalLayout {
-                spacing: 12px;
-                PillButton {
-                    text: root.saving ? "A guardar…" : root.dirty-count > 1 ? "Guardar (" + root.dirty-count + ")" : "Guardar";
-                    tint: root.dirty-count > 0 && !root.saving ? root.accent : Palette.muted;
-                    clicked => {
-                        if root.dirty-count > 0 && !root.saving {
-                            root.save();
-                        }
-                    }
-                }
-                PillButton {
-                    text: "Repor";
-                    tint: root.dirty-count > 0 && !root.saving ? Palette.text : Palette.muted;
-                    clicked => {
-                        if root.dirty-count > 0 && !root.saving {
-                            root.revert();
-                        }
-                    }
-                }
-                Text {
-                    text: root.message;
-                    color: root.message-bad ? Palette.bad : Palette.muted;
-                    vertical-alignment: center;
-                    wrap: word-wrap;
-                    horizontal-stretch: 1;
-                }
-            }
+        }
+    }
+
+    if root.loaded: ActionBar {
+        message: root.message;
+        kind: root.message-kind;
+        dirty-count: root.dirty-count;
+        busy: root.saving;
+        accent: root.accent;
+        save => {
+            root.save();
+        }
+        revert => {
+            root.revert();
         }
     }
 }
@@ -798,12 +879,12 @@ component CaseView inherits Rectangle {
     Text {
         y: 43px;
         width: parent.width;
-        text: "Radiador · sem ecrã";
+        text: @tr("Radiator · no screen");
         horizontal-alignment: center;
         color: Palette.muted.with-alpha(0.7);
         font-size: 10px;
     }
-    for place in [{ t: "Traseira", x: 0.15, y: 0.36 }, { t: "Lateral", x: 0.85, y: 0.27 }]: Text {
+    for place in [{ t: @tr("Rear"), x: 0.15, y: 0.36 }, { t: @tr("Side"), x: 0.85, y: 0.27 }]: Text {
         x: parent.width * place.x - 40px;
         y: parent.height * place.y - 52px;
         width: 80px;
@@ -816,7 +897,7 @@ component CaseView inherits Rectangle {
         x: parent.width * 0.36 - 29px - 70px;
         y: parent.height * 0.86 - 8px;
         width: 62px;
-        text: "Baixo";
+        text: @tr("Bottom");
         horizontal-alignment: right;
         vertical-alignment: center;
         color: Palette.muted;
@@ -908,7 +989,7 @@ component ScreensPage inherits VerticalLayout {
     in property <int> dirty-count;
     in property <bool> busy;
     in property <string> message;
-    in property <bool> message-bad;
+    in property <int> message-kind;
     in property <bool> loaded;
     in property <color> accent;
 
@@ -929,10 +1010,10 @@ component ScreensPage inherits VerticalLayout {
     callback revert();
 
     padding: 24px;
-    spacing: 16px;
+    spacing: 12px;
 
     Text {
-        text: "Ecrãs";
+        text: @tr("Screens");
         font-size: 22px;
         font-weight: 700;
         color: Palette.text;
@@ -941,7 +1022,7 @@ component ScreensPage inherits VerticalLayout {
     if !root.loaded: Card {
         vertical-stretch: 1;
         Placeholder {
-            title: "A carregar os ecrãs…";
+            title: @tr("Loading the screens…");
             body: root.message;
         }
     }
@@ -956,7 +1037,7 @@ component ScreensPage inherits VerticalLayout {
                 alignment: start;
                 CaseView {
                     width: 300px;
-                    height: 360px;
+                    height: 320px;
                     spots: root.spots;
                     accent: root.accent;
                     pick(k) => {
@@ -965,15 +1046,15 @@ component ScreensPage inherits VerticalLayout {
                 }
                 HorizontalLayout {
                     spacing: 10px;
-                    PillButton {
-                        text: "Identificar";
-                        tint: Palette.text;
+                    ActionButton {
+                        text: @tr("Identify");
+                        accent: root.accent;
                         clicked => {
                             root.identify();
                         }
                     }
                     Text {
-                        text: "● = definições só dessa ventoinha";
+                        text: @tr("● = settings for that fan only");
                         color: Palette.muted;
                         font-size: 11px;
                         vertical-alignment: center;
@@ -1001,7 +1082,7 @@ component ScreensPage inherits VerticalLayout {
                             image-fit: cover;
                         }
                         if !root.preview-ready: Text {
-                            text: "sem imagem";
+                            text: @tr("no image");
                             color: Palette.muted;
                             font-size: 10px;
                         }
@@ -1030,7 +1111,7 @@ component ScreensPage inherits VerticalLayout {
                             spacing: 8px;
                             alignment: start;
                             ChipButton {
-                                text: "Igual às outras";
+                                text: @tr("Same as the others");
                                 on: !root.own;
                                 accent: root.accent;
                                 clicked => {
@@ -1038,7 +1119,7 @@ component ScreensPage inherits VerticalLayout {
                                 }
                             }
                             ChipButton {
-                                text: "Só esta ventoinha";
+                                text: @tr("This fan only");
                                 on: root.own;
                                 accent: root.accent;
                                 clicked => {
@@ -1054,12 +1135,12 @@ component ScreensPage inherits VerticalLayout {
                     font-size: 11px;
                     wrap: word-wrap;
                 }
-                FieldLabel { text: "Imagens"; }
+                FieldLabel { text: @tr("Images"); }
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: start;
                     ChipButton {
-                        text: "Todas, em rotação";
+                        text: @tr("All, in rotation");
                         on: !root.single;
                         accent: root.accent;
                         clicked => {
@@ -1067,7 +1148,7 @@ component ScreensPage inherits VerticalLayout {
                         }
                     }
                     ChipButton {
-                        text: "Só uma";
+                        text: @tr("Just one");
                         on: root.single;
                         accent: root.accent;
                         clicked => {
@@ -1075,7 +1156,7 @@ component ScreensPage inherits VerticalLayout {
                         }
                     }
                     if root.single: Text {
-                        text: root.single-name == "" ? "escolhe-a na biblioteca, em baixo" : "clica noutra na biblioteca para trocar";
+                        text: root.single-name == "" ? @tr("pick it in the library below") : @tr("click another one in the library to change it");
                         color: root.single-name == "" ? Palette.warn : Palette.muted;
                         font-size: 11px;
                         vertical-alignment: center;
@@ -1085,7 +1166,7 @@ component ScreensPage inherits VerticalLayout {
                     spacing: 8px;
                     alignment: start;
                     Text {
-                        text: "muda a cada";
+                        text: @tr("changes every");
                         color: Palette.muted;
                         font-size: 12px;
                         vertical-alignment: center;
@@ -1099,7 +1180,7 @@ component ScreensPage inherits VerticalLayout {
                         }
                     }
                 }
-                FieldLabel { text: "Temperaturas no ecrã"; }
+                FieldLabel { text: @tr("Temperatures on the screen"); }
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: start;
@@ -1112,12 +1193,12 @@ component ScreensPage inherits VerticalLayout {
                         }
                     }
                 }
-                FieldLabel { text: "Brilho"; }
+                FieldLabel { text: @tr("Brightness"); }
                 HorizontalLayout {
                     spacing: 10px;
                     alignment: start;
                     ChipButton {
-                        text: root.set-brightness ? "Definido" : "Não mexer";
+                        text: root.set-brightness ? @tr("Set") : @tr("Leave as is");
                         on: root.set-brightness;
                         accent: root.accent;
                         clicked => {
@@ -1140,56 +1221,28 @@ component ScreensPage inherits VerticalLayout {
                         vertical-alignment: center;
                     }
                 }
-                Rectangle { height: 4px; }
-                HorizontalLayout {
-                    spacing: 12px;
-                    PillButton {
-                        text: root.busy ? "A guardar…" : root.dirty-count > 1 ? "Guardar (" + root.dirty-count + ")" : "Guardar";
-                        tint: root.dirty-count > 0 && !root.busy ? root.accent : Palette.muted;
-                        clicked => {
-                            if root.dirty-count > 0 && !root.busy {
-                                root.save();
-                            }
-                        }
-                    }
-                    PillButton {
-                        text: "Repor";
-                        tint: root.dirty-count > 0 && !root.busy ? Palette.text : Palette.muted;
-                        clicked => {
-                            if root.dirty-count > 0 && !root.busy {
-                                root.revert();
-                            }
-                        }
-                    }
-                    Rectangle { }
-                }
-                Text {
-                    text: root.message;
-                    color: root.message-bad ? Palette.bad : Palette.muted;
-                    font-size: 12px;
-                    wrap: word-wrap;
-                }
             }
         }
     }
 
     if root.loaded: Card {
-        height: 162px;
+        height: 138px;
         VerticalLayout {
             padding: 12px;
             spacing: 8px;
             HorizontalLayout {
                 spacing: 10px;
                 Text {
-                    text: "Biblioteca · " + root.thumbs.length;
+                    text: @tr("Library · {}", root.thumbs.length);
                     color: Palette.text;
                     font-weight: 600;
                     vertical-alignment: center;
                 }
                 Rectangle { }
-                if root.picked != "" && root.single: PillButton {
-                    text: "Usar esta";
-                    tint: root.accent;
+                if root.picked != "" && root.single: ActionButton {
+                    text: @tr("Use this one");
+                    primary: true;
+                    accent: root.accent;
                     clicked => {
                         root.use-picked();
                     }
@@ -1197,7 +1250,7 @@ component ScreensPage inherits VerticalLayout {
                 if root.picked != "" && root.picked-has-original: HorizontalLayout {
                     spacing: 4px;
                     Text {
-                        text: "enquadrar";
+                        text: @tr("reframe");
                         color: Palette.muted;
                         font-size: 12px;
                         vertical-alignment: center;
@@ -1210,30 +1263,31 @@ component ScreensPage inherits VerticalLayout {
                         }
                     }
                 }
-                if root.picked != "": PillButton {
-                    text: root.confirm-remove ? "Confirmar remoção" : "Remover";
-                    tint: Palette.bad;
+                if root.picked != "": ActionButton {
+                    text: root.confirm-remove ? @tr("Confirm removal") : @tr("Remove");
+                    danger: true;
+                    accent: root.accent;
                     clicked => {
                         root.remove-picked();
                     }
                 }
-                PillButton {
-                    text: "Adicionar imagens…";
-                    tint: Palette.text;
+                ActionButton {
+                    text: @tr("Add images…");
+                    accent: root.accent;
                     clicked => {
                         root.add-images();
                     }
                 }
             }
             Flickable {
-                content-width: max(self.width, root.thumbs.length * 102px);
+                content-width: max(self.width, root.thumbs.length * 86px);
                 HorizontalLayout {
                     spacing: 10px;
                     alignment: start;
                     for t in root.thumbs: Rectangle {
                         property <bool> sel: t.name == root.picked;
-                        width: 94px;
-                        height: 94px;
+                        width: 76px;
+                        height: 76px;
                         border-radius: 10px;
                         clip: true;
                         background: #000000;
@@ -1270,6 +1324,20 @@ component ScreensPage inherits VerticalLayout {
                     }
                 }
             }
+        }
+    }
+
+    if root.loaded: ActionBar {
+        message: root.message;
+        kind: root.message-kind;
+        dirty-count: root.dirty-count;
+        busy: root.busy;
+        accent: root.accent;
+        save => {
+            root.save();
+        }
+        revert => {
+            root.revert();
         }
     }
 }
@@ -1321,7 +1389,7 @@ component LightsPage inherits VerticalLayout {
     in property <int> dirty-count;
     in property <bool> busy;
     in property <string> message;
-    in property <bool> message-bad;
+    in property <int> message-kind;
     in property <string> note;
     in property <bool> loaded;
     in property <color> accent;
@@ -1340,10 +1408,10 @@ component LightsPage inherits VerticalLayout {
     callback revert();
 
     padding: 24px;
-    spacing: 16px;
+    spacing: 12px;
 
     Text {
-        text: "Luzes";
+        text: @tr("Lights");
         font-size: 22px;
         font-weight: 700;
         color: Palette.text;
@@ -1352,7 +1420,7 @@ component LightsPage inherits VerticalLayout {
     if !root.loaded: Card {
         vertical-stretch: 1;
         Placeholder {
-            title: "A carregar as luzes…";
+            title: @tr("Loading the lights…");
             body: root.message;
         }
     }
@@ -1415,7 +1483,7 @@ component LightsPage inherits VerticalLayout {
             padding: 16px;
             spacing: 8px;
             alignment: start;
-            FieldLabel { text: "Efeito"; }
+            FieldLabel { text: @tr("Effect"); }
             HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
@@ -1440,7 +1508,7 @@ component LightsPage inherits VerticalLayout {
                     }
                 }
             }
-            if root.uses-colors: FieldLabel { text: "Cores"; }
+            if root.uses-colors: FieldLabel { text: @tr("Colours"); }
             if root.uses-colors: HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
@@ -1499,7 +1567,7 @@ component LightsPage inherits VerticalLayout {
                 alignment: start;
                 if root.moves: VerticalLayout {
                     spacing: 8px;
-                    FieldLabel { text: "Velocidade"; }
+                    FieldLabel { text: @tr("Speed"); }
                     HorizontalLayout {
                         spacing: 6px;
                         for v[i] in root.speeds: ChipButton {
@@ -1514,7 +1582,7 @@ component LightsPage inherits VerticalLayout {
                 }
                 VerticalLayout {
                     spacing: 8px;
-                    FieldLabel { text: "Brilho"; }
+                    FieldLabel { text: @tr("Brightness"); }
                     HorizontalLayout {
                         spacing: 6px;
                         for v[i] in root.levels: ChipButton {
@@ -1528,7 +1596,7 @@ component LightsPage inherits VerticalLayout {
                     }
                 }
             }
-            if root.has-direction: FieldLabel { text: "Direção"; }
+            if root.has-direction: FieldLabel { text: @tr("Direction"); }
             if root.has-direction: HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
@@ -1541,48 +1609,30 @@ component LightsPage inherits VerticalLayout {
                     }
                 }
             }
-            Rectangle { height: 6px; }
-            HorizontalLayout {
-                spacing: 12px;
-                PillButton {
-                    text: root.busy ? "A guardar…" : root.dirty-count > 1 ? "Guardar (" + root.dirty-count + ")" : "Guardar";
-                    tint: root.dirty-count > 0 && !root.busy ? root.accent : Palette.muted;
-                    clicked => {
-                        if root.dirty-count > 0 && !root.busy {
-                            root.save();
-                        }
-                    }
-                }
-                PillButton {
-                    text: "Repor";
-                    tint: root.dirty-count > 0 && !root.busy ? Palette.text : Palette.muted;
-                    clicked => {
-                        if root.dirty-count > 0 && !root.busy {
-                            root.revert();
-                        }
-                    }
-                }
-                if root.copy-text != "": PillButton {
-                    text: root.copy-text;
-                    tint: Palette.text;
-                    clicked => {
-                        root.copy-to-all();
-                    }
-                }
-                Rectangle { }
-            }
-            Text {
-                text: root.message;
-                color: root.message-bad ? Palette.bad : Palette.muted;
-                font-size: 12px;
-                wrap: word-wrap;
-            }
             Text {
                 text: root.note;
                 color: Palette.muted;
                 font-size: 11px;
                 wrap: word-wrap;
             }
+        }
+    }
+
+    if root.loaded: ActionBar {
+        message: root.message;
+        kind: root.message-kind;
+        dirty-count: root.dirty-count;
+        busy: root.busy;
+        extra-text: root.copy-text;
+        accent: root.accent;
+        save => {
+            root.save();
+        }
+        revert => {
+            root.revert();
+        }
+        extra => {
+            root.copy-to-all();
         }
     }
 }
@@ -1597,7 +1647,7 @@ export component AppWindow inherits Window {
     default-font-size: 14px;
 
     in property <bool> online;
-    in property <string> state-text: "a ligar…";
+    in property <string> state-text: @tr("connecting…");
     in property <color> state-color: Palette.warn;
     in property <string> profile;
     in property <[string]> profiles;
@@ -1609,7 +1659,7 @@ export component AppWindow inherits Window {
     in property <string> y-mid;
     in property <string> y-min;
     in property <bool> boosting;
-    in property <string> boost-text: "Boost 10 min";
+    in property <string> boost-text: @tr("Boost 10 min");
     in property <string> error;
     in property <string> offline-reason;
     in-out property <int> page: 0;
@@ -1637,7 +1687,7 @@ export component AppWindow inherits Window {
     in property <int> c-dirty-count;
     in property <bool> c-saving;
     in property <string> c-message;
-    in property <bool> c-message-bad;
+    in property <int> c-message-kind;
     in property <bool> c-loaded;
     callback c-pick-profile(string);
     callback c-pick-curve(string);
@@ -1671,8 +1721,10 @@ export component AppWindow inherits Window {
     in property <int> s-dirty-count;
     in property <bool> s-busy;
     in property <string> s-message;
-    in property <bool> s-message-bad;
+    in property <int> s-message-kind;
     in property <bool> s-loaded;
+    in-out property <bool> lang-pt;
+    callback set-lang(bool);
     in property <[LightZone]> l-zones;
     in property <[Chip]> l-modes;
     in property <[Chip]> l-modes2;
@@ -1689,7 +1741,7 @@ export component AppWindow inherits Window {
     in property <int> l-dirty-count;
     in property <bool> l-busy;
     in property <string> l-message;
-    in property <bool> l-message-bad;
+    in property <int> l-message-kind;
     in property <string> l-note;
     in property <bool> l-loaded;
     callback l-pick-zone(int);
@@ -1750,7 +1802,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 NavItem {
-                    text: "Visão geral";
+                    text: @tr("Overview");
                     accent: root.accent;
                     active: root.page == 0;
                     clicked => {
@@ -1758,7 +1810,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 NavItem {
-                    text: "Curvas";
+                    text: @tr("Curves");
                     accent: root.accent;
                     active: root.page == 1;
                     clicked => {
@@ -1766,7 +1818,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 NavItem {
-                    text: "Ecrãs";
+                    text: @tr("Screens");
                     accent: root.accent;
                     active: root.page == 2;
                     clicked => {
@@ -1774,7 +1826,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 NavItem {
-                    text: "Luzes";
+                    text: @tr("Lights");
                     accent: root.accent;
                     active: root.page == 3;
                     clicked => {
@@ -1782,6 +1834,32 @@ export component AppWindow inherits Window {
                     }
                 }
                 Rectangle { }
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-bottom: 6px;
+                    spacing: 6px;
+                    alignment: start;
+                    for l in [{ pt: false, t: "EN" }, { pt: true, t: "PT" }]: Rectangle {
+                        width: 38px;
+                        height: 24px;
+                        border-radius: 6px;
+                        background: l.pt == root.lang-pt ? root.accent.with-alpha(0.22) : lta.has-hover ? #ffffff10 : transparent;
+                        border-width: 1px;
+                        border-color: l.pt == root.lang-pt ? root.accent.with-alpha(0.6) : Palette.line;
+                        Text {
+                            text: l.t;
+                            color: l.pt == root.lang-pt ? Palette.text : Palette.muted;
+                            font-size: 11px;
+                            font-weight: 600;
+                        }
+                        lta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.set-lang(l.pt);
+                            }
+                        }
+                    }
+                }
                 HorizontalLayout {
                     padding-left: 8px;
                     spacing: 8px;
@@ -1812,7 +1890,7 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 spacing: 16px;
                 Text {
-                    text: "Visão geral";
+                    text: @tr("Overview");
                     font-size: 22px;
                     font-weight: 700;
                     color: Palette.text;
@@ -1832,7 +1910,7 @@ export component AppWindow inherits Window {
 
             if !root.online: Card {
                 Placeholder {
-                    title: "kazed não está a responder";
+                    title: @tr("kazed is not responding");
                     body: root.offline-reason + "\n\nsystemctl status kazed";
                 }
             }
@@ -1845,7 +1923,7 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 28px;
                         Text {
-                            text: "Temperaturas";
+                            text: @tr("Temperatures");
                             font-size: 15px;
                             font-weight: 600;
                             color: Palette.text;
@@ -1893,7 +1971,7 @@ export component AppWindow inherits Window {
                     padding: 18px;
                     spacing: 12px;
                     Text {
-                        text: "Ventoinhas e bomba";
+                        text: @tr("Fans and pump");
                         font-size: 15px;
                         font-weight: 600;
                         color: Palette.text;
@@ -1934,9 +2012,10 @@ export component AppWindow inherits Window {
 
             if root.online: HorizontalLayout {
                 spacing: 12px;
-                PillButton {
+                ActionButton {
                     text: root.boost-text;
-                    tint: root.boosting ? Palette.warn : Palette.text;
+                    primary: root.boosting;
+                    accent: Palette.warn.darker(0.3);
                     clicked => {
                         root.boost();
                     }
@@ -1967,7 +2046,7 @@ export component AppWindow inherits Window {
             dirty-count: root.l-dirty-count;
             busy: root.l-busy;
             message: root.l-message;
-            message-bad: root.l-message-bad;
+            message-kind: root.l-message-kind;
             note: root.l-note;
             loaded: root.l-loaded;
             accent: root.accent;
@@ -2007,7 +2086,7 @@ export component AppWindow inherits Window {
             dirty-count: root.s-dirty-count;
             busy: root.s-busy;
             message: root.s-message;
-            message-bad: root.s-message-bad;
+            message-kind: root.s-message-kind;
             loaded: root.s-loaded;
             accent: root.accent;
             pick-spot(k) => { root.s-pick-spot(k); }
@@ -2046,7 +2125,7 @@ export component AppWindow inherits Window {
             dirty-count: root.c-dirty-count;
             saving: root.c-saving;
             message: root.c-message;
-            message-bad: root.c-message-bad;
+            message-kind: root.c-message-kind;
             loaded: root.c-loaded;
             accent: root.accent;
             pick-profile(p) => {

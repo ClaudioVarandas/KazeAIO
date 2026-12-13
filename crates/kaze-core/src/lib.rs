@@ -312,6 +312,25 @@ impl Device {
         lcd.send_jpeg_frame(jpeg)
     }
 
+    /// Store `jpeg` as the LCD's startup image (shown at power-on, before
+    /// any host sends frames). Writes device flash: call only when the image
+    /// changed, and never retry automatically.
+    pub fn write_startup_image(&mut self, jpeg: &[u8]) -> Result<()> {
+        let name = self.info.name.clone();
+        if let Some(hid) = &self.tl_hid {
+            drain(hid, 0);
+        }
+        let lcd = self.inner.lcd.as_mut().with_context(|| format!("{name} has no LCD"))?;
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let transfer = lianli_devices::startup_image::Transfer::default();
+        let done = lcd.upload_startup_image(jpeg, &stop, &transfer)?;
+        anyhow::ensure!(done, "{name}: startup image not stored");
+        if let Some(hid) = &self.tl_hid {
+            drain(hid, 200);
+        }
+        Ok(())
+    }
+
     /// Diagnostic: TL LCD_CONTROL (cmd 64) with `mode` (1 show JPEG, 3 AVI,
     /// 4 app sync, 5 settings, 6 test). Returns the reply, if any.
     pub fn tl_lcd_control(&mut self, mode: u8, brightness: u8) -> Result<Vec<u8>> {

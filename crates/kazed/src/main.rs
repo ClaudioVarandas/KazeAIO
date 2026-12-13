@@ -104,11 +104,12 @@ fn run(args: Args) -> Result<()> {
     let config_path = path.display().to_string();
     // systemd sets STATE_DIRECTORY (StateDirectory=kaze); otherwise keep
     // the state next to the config.
-    let state_path = std::env::var_os("STATE_DIRECTORY")
+    let state_dir = std::env::var_os("STATE_DIRECTORY")
         .map(PathBuf::from)
         .or_else(|| path.parent().map(|p| p.to_path_buf()))
-        .unwrap_or_default()
-        .join(if std::env::var_os("STATE_DIRECTORY").is_some() { "state.json" } else { "kaze-state.json" });
+        .unwrap_or_default();
+    let state_path =
+        state_dir.join(if std::env::var_os("STATE_DIRECTORY").is_some() { "state.json" } else { "kaze-state.json" });
     let mut ctl = Controller::new(&cfg, hw, dry_run, config_path, state_path, status)?;
     ctl.attach_history(history);
     ctl.start()?;
@@ -116,7 +117,8 @@ fn run(args: Args) -> Result<()> {
     if !dry_run {
         let (aio_tx, aio_rx) = mpsc::channel();
         let (scr_tx, scr_rx) = mpsc::channel();
-        screens::spawn(cfg.screens.clone(), Arc::clone(&status_for_screens), aio_tx, scr_rx, Arc::clone(&stop))?;
+        let startup_path = state_dir.join("startup-images.json");
+        screens::spawn(cfg.screens.clone(), startup_path, Arc::clone(&status_for_screens), aio_tx, scr_rx, Arc::clone(&stop))?;
         ctl.attach_screens(aio_rx, scr_tx);
     }
     let result = ctl.run(&stop, &cmd_rx);

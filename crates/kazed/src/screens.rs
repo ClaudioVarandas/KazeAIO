@@ -69,8 +69,62 @@ struct Job {
     jpeg: Option<Vec<u8>>,
 }
 
+/// FNV-1a: a hash that stays the same across builds (std's does not).
+fn fnv(bytes: &[u8]) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// Which image each fan holds as its startup image (hash of the JPEG), so
+/// flash is written only when the image changes.
+struct Startup {
+    path: PathBuf,
+    stored: BTreeMap<String, String>,
+    /// Failed this run: not retried until the image changes or kazed restarts.
+    failed: BTreeMap<String, String>,
+}
+
+impl Startup {
+    fn load(path: PathBuf) -> Self {
+        let stored = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        Startup { path, stored, failed: BTreeMap::new() }
+    }
+
+    /// Write `jpeg` as the startup image of `dev` unless it already is.
+    fn ensure(&mut self, port: u8, fan: u8, dev: &mut Device, jpeg: &[u8]) {
+        let key = format!("{port}-{fan}");
+        let hash = fnv(jpeg);
+        if self.stored.get(&key) == Some(&hash) || self.failed.get(&key) == Some(&hash) {
+            return;
+        }
+        info!("screens: writing startup image to port {port} fan {fan} ({} bytes)", jpeg.len());
+        match dev.write_startup_image(jpeg) {
+            Ok(()) => {
+                self.stored.insert(key, hash);
+                let text = serde_json::to_string_pretty(&self.stored).unwrap_or_default();
+                let tmp = self.path.with_extension("tmp");
+                if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &self.path)) {
+                    warn!("screens: saving {}: {e}", self.path.display());
+                }
+            }
+            Err(e) => {
+                warn!("screens: startup image port {port} fan {fan}: {e:#} — not retried");
+                self.failed.insert(key, hash);
+            }
+        }
+    }
+}
+
 pub fn spawn(
     cfg: Vec<ScreenCfg>,
+    startup_path: PathBuf,
     status: Arc<Mutex<Status>>,
     aio_tx: Sender<AioMsg>,
     cmds: Receiver<ScreenCmd>,
@@ -92,6 +146,7 @@ pub fn spawn(
             reopen_at: None,
             reopen_tries: 0,
             expected: 0,
+            startup: Startup::load(startup_path),
         };
         s.rebuild();
         while !stop.load(Ordering::Relaxed) {
@@ -145,6 +200,7 @@ struct Screens {
     reopen_tries: u32,
     /// Most fan LCDs seen open at once, to tell when a reopen is complete.
     expected: usize,
+    startup: Startup,
 }
 
 impl Screens {
@@ -377,6 +433,19 @@ impl Screens {
                         if let Some(b) = brightness {
                             if let Err(e) = dev.set_lcd_brightness(b) {
                                 warn!("screens: brightness port {port} fan {fan}: {e:#}");
+                            }
+                        }
+                        // Startup image = the first image of this fan's
+                        // rotation, without HUD, so power-on shows the same.
+                        if job.idx == 0 {
+                            let still = if hud.is_empty() {
+                                Ok(jpeg.clone())
+                            } else {
+                                render::encode_for_screen(base, quality, limit)
+                            };
+                            match still {
+                                Ok(still) => self.startup.ensure(port, fan, dev, &still),
+                                Err(e) => warn!("screens: {e:#}"),
                             }
                         }
                         job.jpeg = Some(jpeg);

@@ -589,6 +589,23 @@ impl Controller {
         Ok("screen saved".into())
     }
 
+    /// Save one lighting effect and send the effects again.
+    fn set_rgb(&mut self, rgb: &kaze_core::config::RgbCfg) -> Result<String> {
+        self.save_config(
+            |old| kaze_core::config::edit_rgb(old, rgb),
+            |ctl, base| {
+                if base.rgb != ctl.rgb {
+                    ctl.rgb = base.rgb.clone();
+                    ctl.apply_rgb();
+                }
+                ctl.base_cfg = base;
+                Ok(())
+            },
+        )?;
+        info!("rgb {:?} {:?} saved: {}", rgb.target, rgb.scope, rgb.mode);
+        Ok("lighting saved".into())
+    }
+
     /// Delete one screen's entry (a fan goes back to `all_fan_lcds`).
     fn remove_screen(&mut self, target: kaze_core::config::ScreenTarget) -> Result<String> {
         self.save_config(
@@ -756,6 +773,12 @@ impl Controller {
                                 }
                             };
                             let _ = reply.send(r);
+                        }
+                        Command::Rgb(reply) => {
+                            let _ = reply.send(Ok(self.base_cfg.rgb.clone()));
+                        }
+                        Command::SetRgb(rgb, reply) => {
+                            let _ = reply.send(self.set_rgb(&rgb).map_err(|e| format!("{e:#}")));
                         }
                         Command::RemoveScreen(target, reply) => {
                             let _ = reply.send(self.remove_screen(target).map_err(|e| format!("{e:#}")));

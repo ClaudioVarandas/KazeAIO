@@ -551,6 +551,72 @@ pub fn edit_screen(text: &str, screen: &ScreenCfg) -> Result<String> {
     Ok(out)
 }
 
+/// Replace the `[[rgb]]` entry with the same target and scope (or append
+/// one), keeping comments. Validates the result.
+pub fn edit_rgb(text: &str, rgb: &RgbCfg) -> Result<String> {
+    use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
+    let mut doc: DocumentMut = text.parse().context("parsing config")?;
+    if doc.get("rgb").is_none() {
+        doc.insert("rgb", Item::ArrayOfTables(ArrayOfTables::new()));
+    }
+    let entries = doc["rgb"].as_array_of_tables_mut().context("'rgb' is not an array of [[rgb]] tables")?;
+    let key_of = |t: &Table| -> Option<(RgbTarget, RgbScopeCfg)> {
+        let v = t.get("target")?.as_value()?.to_string();
+        let target = toml::from_str::<BTreeMap<String, RgbTarget>>(&format!("t = {v}")).ok()?.remove("t")?;
+        let scope = match t.get("scope").and_then(|s| s.as_str()) {
+            None => RgbScopeCfg::All,
+            Some(s) => toml::from_str::<BTreeMap<String, RgbScopeCfg>>(&format!("s = \"{s}\"")).ok()?.remove("s")?,
+        };
+        Some((target, scope))
+    };
+    let idx = entries.iter().position(|t| key_of(t) == Some((rgb.target, rgb.scope)));
+    if idx.is_none() {
+        let mut t = Table::new();
+        let mut target = InlineTable::new();
+        match rgb.target {
+            RgbTarget::TlPort { port } => {
+                target.insert("kind", "tl_port".into());
+                target.insert("port", (port as i64).into());
+            }
+            RgbTarget::AllTl => {
+                target.insert("kind", "all_tl".into());
+            }
+            RgbTarget::AioPump => {
+                target.insert("kind", "aio_pump".into());
+            }
+            RgbTarget::AioFans => {
+                target.insert("kind", "aio_fans".into());
+            }
+        }
+        t.insert("target", Item::Value(Value::InlineTable(target)));
+        if rgb.scope != RgbScopeCfg::All {
+            let s = serde_json::to_value(rgb.scope)?.as_str().unwrap_or("all").to_string();
+            t.insert("scope", toml_edit::value(s));
+        }
+        entries.push(t);
+    }
+    let i = idx.unwrap_or(entries.len() - 1);
+    let t = entries.get_mut(i).context("rgb entry vanished")?;
+    t["mode"] = toml_edit::value(rgb.mode.clone());
+    let mut colors = Array::new();
+    for c in &rgb.colors {
+        colors.push(c.as_str());
+    }
+    t["colors"] = toml_edit::value(colors);
+    t["speed"] = toml_edit::value(rgb.speed as i64);
+    t["brightness"] = toml_edit::value(rgb.brightness as i64);
+    match &rgb.direction {
+        Some(d) => t["direction"] = toml_edit::value(d.clone()),
+        None => {
+            t.remove("direction");
+        }
+    }
+    let out = doc.to_string();
+    let cfg: Config = toml::from_str(&out).context("edited config does not parse")?;
+    cfg.validate()?;
+    Ok(out)
+}
+
 /// Remove the `[[screen]]` entry for `target` (a fan then follows
 /// `all_fan_lcds` again). Comments elsewhere are kept.
 pub fn remove_screen(text: &str, target: ScreenTarget) -> Result<String> {
@@ -768,6 +834,34 @@ mod tests {
         s.overlay.clear();
         s.rotate_s = 1;
         assert!(edit_screen(&out, &s).is_err());
+    }
+
+    #[test]
+    fn edit_rgb_replaces_or_appends() {
+        let base = format!(
+            "{DEFAULT_CONFIG}\n# light\n[[rgb]]\ntarget = {{ kind = \"all_tl\" }}  # fans\nmode = \"runway\"\ncolors = [\"#ff0028\"]\nspeed = 1\ndirection = \"clockwise\"\n"
+        );
+        let mut r = RgbCfg {
+            target: RgbTarget::AllTl,
+            mode: "static".into(),
+            colors: vec!["#00ff00".into()],
+            speed: 3,
+            brightness: 2,
+            scope: RgbScopeCfg::All,
+            direction: None,
+        };
+        let out = edit_rgb(&base, &r).unwrap();
+        assert!(out.contains("# light") && out.contains("# fans"), "{out}");
+        let cfg: Config = toml::from_str(&out).unwrap();
+        assert_eq!(cfg.rgb, vec![r.clone()]);
+        r.target = RgbTarget::AioPump;
+        r.scope = RgbScopeCfg::Inner;
+        let out = edit_rgb(&out, &r).unwrap();
+        let cfg: Config = toml::from_str(&out).unwrap();
+        assert_eq!(cfg.rgb.len(), 2);
+        assert_eq!(cfg.rgb[1], r);
+        r.mode = "nope".into();
+        assert!(edit_rgb(&out, &r).is_err());
     }
 
     #[test]

@@ -73,6 +73,10 @@ pub enum Request {
     SetScreen { screen: crate::config::ScreenCfg },
     /// Delete one screen's entry (a fan then follows `all_fan_lcds`).
     RemoveScreen { target: crate::config::ScreenTarget },
+    /// The configured lighting effects.
+    Rgb,
+    /// Save one lighting effect (matched by target and scope) and apply it.
+    SetRgb { rgb: crate::config::RgbCfg },
     /// Show "port-fan" cards on every fan screen for `seconds`, then resume.
     IdentifyScreens { seconds: u64 },
 }
@@ -84,6 +88,7 @@ pub enum Response {
     History(History),
     Curves(CurvesInfo),
     Screens { screens: Vec<crate::config::ScreenCfg> },
+    Rgb { rgb: Vec<crate::config::RgbCfg> },
     Ok { message: String },
     Error { message: String },
 }

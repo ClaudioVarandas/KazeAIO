@@ -4,6 +4,7 @@
 slint::include_modules!();
 
 mod curves;
+mod lights;
 mod screens;
 
 use std::collections::HashMap;
@@ -22,11 +23,12 @@ fn main() -> anyhow::Result<()> {
     slint::BackendSelector::new().select()?;
     slint::set_xdg_app_id("kaze")?;
     let ui = AppWindow::new()?;
-    // Optional start page: kaze-app [geral|curvas].
+    // Optional start page: kaze-app [geral|curvas|ecras|luzes].
     if let Some(page) = std::env::args().nth(1) {
         ui.set_page(match page.as_str() {
             "curvas" | "curves" => 1,
             "ecras" | "ecrãs" | "screens" => 2,
+            "luzes" | "lights" => 3,
             _ => 0,
         });
     }
@@ -48,6 +50,7 @@ fn main() -> anyhow::Result<()> {
 
     curves::init(&ui);
     screens::init(&ui);
+    lights::init(&ui);
 
     let weak = ui.as_weak();
     thread::spawn(move || poll(weak));
@@ -72,6 +75,7 @@ fn poll(weak: Weak<AppWindow>) {
     let mut last_history: Option<Instant> = None;
     let mut need_curves = true;
     let mut need_screens = true;
+    let mut need_lights = true;
     let mut last_scan: Option<Instant> = None;
     loop {
         if last_scan.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
@@ -96,6 +100,14 @@ fn poll(weak: Weak<AppWindow>) {
             if let Ok(list) = screens::fetch() {
                 need_screens = false;
                 let _ = weak.upgrade_in_event_loop(move |ui| screens::set_saved(&ui, list));
+            }
+        }
+        if status.is_err() {
+            need_lights = true;
+        } else if need_lights {
+            if let Ok(rgb) = lights::fetch() {
+                need_lights = false;
+                let _ = weak.upgrade_in_event_loop(move |ui| lights::set_saved(&ui, rgb));
             }
         }
         if status.is_err() {

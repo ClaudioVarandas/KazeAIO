@@ -54,6 +54,25 @@ export struct FanSpot {
     on: bool,
 }
 
+export struct LightZone {
+    label: string,
+    detail: string,
+    mode: string,
+    dots: [color],
+    spin: int,
+    reverse: bool,
+    breathe: bool,
+    level: float,
+    on: bool,
+    dirty: bool,
+}
+
+export struct Swatch {
+    key: string,
+    color: color,
+    on: bool,
+}
+
 export struct Thumb {
     name: string,
     image: image,
@@ -1255,6 +1274,319 @@ component ScreensPage inherits VerticalLayout {
     }
 }
 
+/// A ring of LEDs that roughly plays the effect: it turns for moving
+/// effects (speed and direction), pulses for breathing.
+component LedRing inherits Rectangle {
+    in property <[color]> dots;
+    in property <int> spin;
+    in property <bool> reverse;
+    in property <bool> breathe;
+    in property <float> level: 1;
+    property <float> t: animation-tick() / 1ms;
+    property <angle> offset: root.spin == 0 ? 0deg : (root.reverse ? -1 : 1) * root.t * (0.015 + root.spin * 0.025) * 1deg;
+    property <float> pulse: root.breathe ? 0.5 + 0.5 * sin(root.t * 0.15deg) : 1;
+
+    Rectangle {
+        width: parent.width - 22px;
+        height: parent.height - 22px;
+        border-radius: self.width / 2;
+        background: #00000040;
+    }
+    for c[i] in root.dots: Rectangle {
+        property <angle> a: i * 360deg / root.dots.length + root.offset - 90deg;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        x: root.width / 2 + (root.width / 2 - 8px) * cos(self.a) - 5px;
+        y: root.height / 2 + (root.height / 2 - 8px) * sin(self.a) - 5px;
+        background: c;
+        opacity: root.pulse * (0.3 + 0.7 * root.level);
+    }
+}
+
+component LightsPage inherits VerticalLayout {
+    in property <[LightZone]> zones;
+    in property <[Chip]> modes;
+    in property <[Chip]> modes2;
+    in property <bool> uses-colors;
+    in property <bool> moves;
+    in property <bool> has-direction;
+    in property <[color]> slots;
+    in property <int> slot;
+    in property <[Swatch]> palette;
+    in property <[Chip]> speeds;
+    in property <[Chip]> levels;
+    in property <[Chip]> directions;
+    in property <string> copy-text;
+    in property <int> dirty-count;
+    in property <bool> busy;
+    in property <string> message;
+    in property <bool> message-bad;
+    in property <string> note;
+    in property <bool> loaded;
+    in property <color> accent;
+
+    callback pick-zone(int);
+    callback pick-mode(string);
+    callback pick-slot(int);
+    callback pick-color(string);
+    callback add-slot();
+    callback remove-slot();
+    callback pick-speed(int);
+    callback pick-brightness(int);
+    callback pick-direction(string);
+    callback copy-to-all();
+    callback save();
+    callback revert();
+
+    padding: 24px;
+    spacing: 16px;
+
+    Text {
+        text: "Luzes";
+        font-size: 22px;
+        font-weight: 700;
+        color: Palette.text;
+    }
+
+    if !root.loaded: Card {
+        vertical-stretch: 1;
+        Placeholder {
+            title: "A carregar as luzes…";
+            body: root.message;
+        }
+    }
+
+    if root.loaded: HorizontalLayout {
+        spacing: 12px;
+        for z[i] in root.zones: Card {
+            height: 150px;
+            border-color: z.on ? root.accent : Palette.line;
+            border-width: z.on ? 2px : 1px;
+            background: zta.has-hover && !z.on ? #ffffff08 : Palette.card;
+            HorizontalLayout {
+                padding: 14px;
+                spacing: 14px;
+                LedRing {
+                    width: 96px;
+                    height: 96px;
+                    y: (parent.height - self.height) / 2;
+                    dots: z.dots;
+                    spin: z.spin;
+                    reverse: z.reverse;
+                    breathe: z.breathe;
+                    level: z.level;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    Text {
+                        text: z.label + (z.dirty ? "  •" : "");
+                        color: Palette.text;
+                        font-size: 15px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: z.detail;
+                        color: Palette.muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: z.mode;
+                        color: z.on ? root.accent : Palette.muted;
+                        font-size: 12px;
+                        font-weight: 600;
+                    }
+                }
+            }
+            zta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.pick-zone(i);
+                }
+            }
+        }
+    }
+
+    if root.loaded: Card {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+            alignment: start;
+            FieldLabel { text: "Efeito"; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for m in root.modes: ChipButton {
+                    text: m.label;
+                    on: m.on;
+                    accent: root.accent;
+                    clicked => {
+                        root.pick-mode(m.key);
+                    }
+                }
+            }
+            if root.modes2.length > 0: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for m in root.modes2: ChipButton {
+                    text: m.label;
+                    on: m.on;
+                    accent: root.accent;
+                    clicked => {
+                        root.pick-mode(m.key);
+                    }
+                }
+            }
+            if root.uses-colors: FieldLabel { text: "Cores"; }
+            if root.uses-colors: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for c[i] in root.slots: Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
+                    border-width: i == root.slot ? 3px : 1px;
+                    border-color: i == root.slot ? Palette.text : Palette.line;
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 12px;
+                        background: c;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.pick-slot(i);
+                        }
+                    }
+                }
+                if root.slots.length < 4: ChipButton {
+                    text: "+";
+                    accent: root.accent;
+                    clicked => {
+                        root.add-slot();
+                    }
+                }
+                if root.slots.length > 1: ChipButton {
+                    text: "−";
+                    accent: root.accent;
+                    clicked => {
+                        root.remove-slot();
+                    }
+                }
+                Rectangle { width: 14px; }
+                for p in root.palette: Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    y: 4px;
+                    border-radius: 13px;
+                    background: p.color;
+                    border-width: p.on ? 3px : pta.has-hover ? 2px : 0px;
+                    border-color: Palette.text;
+                    pta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.pick-color(p.key);
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 28px;
+                alignment: start;
+                if root.moves: VerticalLayout {
+                    spacing: 8px;
+                    FieldLabel { text: "Velocidade"; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        for v[i] in root.speeds: ChipButton {
+                            text: v.label;
+                            on: v.on;
+                            accent: root.accent;
+                            clicked => {
+                                root.pick-speed(i);
+                            }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 8px;
+                    FieldLabel { text: "Brilho"; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        for v[i] in root.levels: ChipButton {
+                            text: v.label;
+                            on: v.on;
+                            accent: root.accent;
+                            clicked => {
+                                root.pick-brightness(i);
+                            }
+                        }
+                    }
+                }
+            }
+            if root.has-direction: FieldLabel { text: "Direção"; }
+            if root.has-direction: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for d in root.directions: ChipButton {
+                    text: d.label;
+                    on: d.on;
+                    accent: root.accent;
+                    clicked => {
+                        root.pick-direction(d.key);
+                    }
+                }
+            }
+            Rectangle { height: 6px; }
+            HorizontalLayout {
+                spacing: 12px;
+                PillButton {
+                    text: root.busy ? "A guardar…" : root.dirty-count > 1 ? "Guardar (" + root.dirty-count + ")" : "Guardar";
+                    tint: root.dirty-count > 0 && !root.busy ? root.accent : Palette.muted;
+                    clicked => {
+                        if root.dirty-count > 0 && !root.busy {
+                            root.save();
+                        }
+                    }
+                }
+                PillButton {
+                    text: "Repor";
+                    tint: root.dirty-count > 0 && !root.busy ? Palette.text : Palette.muted;
+                    clicked => {
+                        if root.dirty-count > 0 && !root.busy {
+                            root.revert();
+                        }
+                    }
+                }
+                if root.copy-text != "": PillButton {
+                    text: root.copy-text;
+                    tint: Palette.text;
+                    clicked => {
+                        root.copy-to-all();
+                    }
+                }
+                Rectangle { }
+            }
+            Text {
+                text: root.message;
+                color: root.message-bad ? Palette.bad : Palette.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.note;
+                color: Palette.muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Kaze";
     background: Palette.bg;
@@ -1341,6 +1673,37 @@ export component AppWindow inherits Window {
     in property <string> s-message;
     in property <bool> s-message-bad;
     in property <bool> s-loaded;
+    in property <[LightZone]> l-zones;
+    in property <[Chip]> l-modes;
+    in property <[Chip]> l-modes2;
+    in property <bool> l-uses-colors;
+    in property <bool> l-moves;
+    in property <bool> l-has-direction;
+    in property <[color]> l-slots;
+    in property <int> l-slot;
+    in property <[Swatch]> l-palette;
+    in property <[Chip]> l-speeds;
+    in property <[Chip]> l-levels;
+    in property <[Chip]> l-directions;
+    in property <string> l-copy-text;
+    in property <int> l-dirty-count;
+    in property <bool> l-busy;
+    in property <string> l-message;
+    in property <bool> l-message-bad;
+    in property <string> l-note;
+    in property <bool> l-loaded;
+    callback l-pick-zone(int);
+    callback l-pick-mode(string);
+    callback l-pick-slot(int);
+    callback l-pick-color(string);
+    callback l-add-slot();
+    callback l-remove-slot();
+    callback l-pick-speed(int);
+    callback l-pick-brightness(int);
+    callback l-pick-direction(string);
+    callback l-copy-to-all();
+    callback l-save();
+    callback l-revert();
     callback s-pick-spot(string);
     callback s-set-own(bool);
     callback s-identify();
@@ -1413,7 +1776,10 @@ export component AppWindow inherits Window {
                 NavItem {
                     text: "Luzes";
                     accent: root.accent;
-                    enabled: false;
+                    active: root.page == 3;
+                    clicked => {
+                        root.page = 3;
+                    }
                 }
                 Rectangle { }
                 HorizontalLayout {
@@ -1583,6 +1949,40 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                 }
             }
+        }
+            if root.page == 3: LightsPage {
+            zones: root.l-zones;
+            modes: root.l-modes;
+            modes2: root.l-modes2;
+            uses-colors: root.l-uses-colors;
+            moves: root.l-moves;
+            has-direction: root.l-has-direction;
+            slots: root.l-slots;
+            slot: root.l-slot;
+            palette: root.l-palette;
+            speeds: root.l-speeds;
+            levels: root.l-levels;
+            directions: root.l-directions;
+            copy-text: root.l-copy-text;
+            dirty-count: root.l-dirty-count;
+            busy: root.l-busy;
+            message: root.l-message;
+            message-bad: root.l-message-bad;
+            note: root.l-note;
+            loaded: root.l-loaded;
+            accent: root.accent;
+            pick-zone(i) => { root.l-pick-zone(i); }
+            pick-mode(m) => { root.l-pick-mode(m); }
+            pick-slot(i) => { root.l-pick-slot(i); }
+            pick-color(c) => { root.l-pick-color(c); }
+            add-slot => { root.l-add-slot(); }
+            remove-slot => { root.l-remove-slot(); }
+            pick-speed(v) => { root.l-pick-speed(v); }
+            pick-brightness(v) => { root.l-pick-brightness(v); }
+            pick-direction(d) => { root.l-pick-direction(d); }
+            copy-to-all => { root.l-copy-to-all(); }
+            save => { root.l-save(); }
+            revert => { root.l-revert(); }
         }
             if root.page == 2: ScreensPage {
             spots: root.s-spots;

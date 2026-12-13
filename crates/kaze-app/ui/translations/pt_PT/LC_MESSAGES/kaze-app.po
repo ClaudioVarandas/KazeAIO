@@ -439,3 +439,12 @@ msgstr "Anel"
 
 msgid "Ring colour"
 msgstr "Cor do anel"
+
+msgid "S"
+msgstr "P"
+
+msgid "M"
+msgstr "M"
+
+msgid "L"
+msgstr "G"

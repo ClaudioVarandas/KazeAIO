@@ -243,9 +243,9 @@ impl St {
             label: tr("Size").into(),
             chips: model(
                 vec![
-                    chip("small", "S".into(), h.size == HudSize::Small),
-                    chip("medium", "M".into(), h.size == HudSize::Medium),
-                    chip("large", "L".into(), h.size == HudSize::Large),
+                    chip("small", tr("S"), h.size == HudSize::Small),
+                    chip("medium", tr("M"), h.size == HudSize::Medium),
+                    chip("large", tr("L"), h.size == HudSize::Large),
                     chip("band", tr("Dark backdrop"), h.band),
                 ]
                 .into_iter(),

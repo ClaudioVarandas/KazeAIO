@@ -23,14 +23,10 @@ fn main() -> anyhow::Result<()> {
         .collect()
     };
     // The user's pump setup at three coolant temperatures, then colour ideas.
-    let cyan_pink = r##", label_color = "#ff28c8", value_color = "#c9fbff", accent = "#00f0ff""##;
     let samples: Vec<(String, String, f32, f32)> = vec![
-        ("1-ok-31".into(), String::new(), 31.0, 61.0),
-        ("2-warn-37".into(), String::new(), 37.0, 74.0),
-        ("3-crit-42".into(), String::new(), 42.0, 88.0),
-        ("4-labels-pink-values-ice".into(), cyan_pink.into(), 37.0, 61.0),
-        ("5-labels-yellow-hack".into(), r##", font = "Hack", label_color = "#ffd400", value_color = "#ffffff", accent = "#a855f7""##.into(), 31.0, 61.0),
-        ("6-gradient-old".into(), r##", ring_mode = "gradient""##.into(), 37.0, 61.0),
+        ("1-clock-small-now".into(), ", clock = true".into(), 31.0, 61.0),
+        ("2-clock-medium".into(), r#", clock = true, clock_size = "medium""#.into(), 31.0, 61.0),
+        ("3-clock-large".into(), r#", clock = true, clock_size = "large""#.into(), 31.0, 61.0),
     ];
     for (name, extra, coolant, cpu) in samples {
         let cfg: ScreenCfg = toml::from_str(&format!(

@@ -343,8 +343,17 @@ pub fn draw_overlay(img: &mut RgbImage, font: &FontVec, o: &Overlay) {
             x += item_w(p, l) + p * 0.8;
         }
     };
+    // The clock sits at the top, inside the ring; its bottom edge is where
+    // the lines may start.
+    let clock_px = s * match o.clock_size {
+        HudSize::Small => 0.07,
+        HudSize::Medium => 0.10,
+        HudSize::Large => 0.13,
+    };
+    let clock_y = s * 0.115 + clock_px * 0.5;
+    let clock_bottom = clock_y + clock_px * 0.6;
     if let Some(c) = &o.clock {
-        texts.push((s * 0.07, cx, s * 0.15, c.clone(), [235, 235, 245], o.text));
+        texts.push((clock_px, cx, clock_y, c.clone(), [235, 235, 245], o.text));
     }
     if let Some(b) = &o.big {
         if o.band {
@@ -362,7 +371,7 @@ pub fn draw_overlay(img: &mut RgbImage, font: &FontVec, o: &Overlay) {
         let line_h = px * 1.18;
         let total = line_h * o.lines.len() as f32;
         let top = match o.position {
-            HudPos::Top => s * if o.clock.is_some() { 0.24 } else { 0.18 },
+            HudPos::Top => if o.clock.is_some() { clock_bottom + s * 0.02 } else { s * 0.18 },
             HudPos::Center => s * 0.5 - total / 2.0,
             HudPos::Bottom => s * 0.80 - total,
         };

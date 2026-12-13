@@ -64,6 +64,8 @@ pub struct Hud {
     pub band: bool,
     /// Show the time (HH:MM) at the top.
     pub clock: bool,
+    /// Size of the clock (default small).
+    pub clock_size: HudSize,
     /// Font family as fontconfig knows it (`fc-list : family`), e.g. "Hack"
     /// or "Noto Sans:bold". Bold is added when no style is given. Unset: the
     /// default bold sans. Must be installed system-wide (/usr/share/fonts).
@@ -120,6 +122,7 @@ impl Default for Hud {
             size: HudSize::Medium,
             band: true,
             clock: false,
+            clock_size: HudSize::Small,
             font: None,
             accent: None,
             text_color: None,
@@ -401,6 +404,7 @@ pub struct Overlay {
     pub big: Option<Line>,
     pub ring: Option<Ring>,
     pub clock: Option<String>,
+    pub clock_size: HudSize,
     pub position: HudPos,
     pub size: HudSize,
     pub band: bool,
@@ -417,6 +421,7 @@ impl Default for Overlay {
             big: None,
             ring: None,
             clock: None,
+            clock_size: HudSize::Small,
             position: HudPos::default(),
             size: HudSize::default(),
             band: true,
@@ -519,6 +524,7 @@ pub fn build(cfg: &ScreenCfg, values: &BTreeMap<String, Option<f32>>, clock: &st
         big: h.big.as_deref().map(|n| line(n, 0)),
         ring,
         clock: h.clock.then(|| clock.to_string()),
+        clock_size: h.clock_size,
         position: h.position,
         size: h.size,
         band: h.band,

@@ -205,6 +205,16 @@ impl St {
                 chip("clock", tr("Clock"), h.clock),
             ],
         )];
+        if h.clock {
+            rows.push(row(
+                "clocksize",
+                tr("Clock"),
+                [(HudSize::Small, "small", tr("S")), (HudSize::Medium, "medium", tr("M")), (HudSize::Large, "large", tr("L"))]
+                    .into_iter()
+                    .map(|(z, k, l)| chip(k, l, h.clock_size == z))
+                    .collect(),
+            ));
+        }
         if gauge {
             rows.push(row(
                 "main",
@@ -418,6 +428,13 @@ impl St {
                     }
                 }
                 ("layout", "clock") => h.clock = !h.clock,
+                ("clocksize", k) => {
+                    h.clock_size = match k {
+                        "medium" => HudSize::Medium,
+                        "large" => HudSize::Large,
+                        _ => HudSize::Small,
+                    }
+                }
                 ("main", k) => {
                     c.overlay.retain(|n| n != k);
                     h.big = Some(k.into());

@@ -410,8 +410,9 @@ pub struct Overlay {
     pub band: bool,
     /// Font family (None: the default).
     pub font: Option<String>,
-    /// Fill colour of the clock.
-    pub text: [u8; 3],
+    /// Fill and glow colours of the clock.
+    pub clock_fill: [u8; 3],
+    pub clock_glow: [u8; 3],
 }
 
 impl Default for Overlay {
@@ -426,7 +427,8 @@ impl Default for Overlay {
             size: HudSize::default(),
             band: true,
             font: None,
-            text: WHITE,
+            clock_fill: WHITE,
+            clock_glow: [235, 235, 245],
         }
     }
 }
@@ -529,7 +531,9 @@ pub fn build(cfg: &ScreenCfg, values: &BTreeMap<String, Option<f32>>, clock: &st
         size: h.size,
         band: h.band,
         font: h.font.clone(),
-        text,
+        // The clock reads like a number: number colour, chosen glow.
+        clock_fill: value_fill,
+        clock_glow: accent.unwrap_or(NEON[0]),
     }
 }
 
@@ -583,6 +587,7 @@ hud = { big = "coolant", ring = "coolant", clock = true, colors = { cpu = "#ff00
         assert_eq!(o.big.as_ref().unwrap().value, "35°");
         assert_eq!(o.lines[0].color, [255, 0, 0]);
         assert_eq!(o.clock.as_deref(), Some("12:34"));
+        assert_eq!((o.clock_fill, o.clock_glow), ([255, 255, 255], NEON[0]));
         cfg.hud.ring_max = Some(35.0);
         assert_eq!(build(&cfg, &v, "").ring.unwrap().fill, 100);
         cfg.hud.ring_mode = RingMode::Gradient;

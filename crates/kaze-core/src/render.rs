@@ -353,7 +353,7 @@ pub fn draw_overlay(img: &mut RgbImage, font: &FontVec, o: &Overlay) {
     let clock_y = s * 0.115 + clock_px * 0.5;
     let clock_bottom = clock_y + clock_px * 0.6;
     if let Some(c) = &o.clock {
-        texts.push((clock_px, cx, clock_y, c.clone(), [235, 235, 245], o.text));
+        texts.push((clock_px, cx, clock_y, c.clone(), o.clock_glow, o.clock_fill));
     }
     if let Some(b) = &o.big {
         if o.band {

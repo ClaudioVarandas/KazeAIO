@@ -1076,9 +1076,11 @@ component ScreensPage inherits VerticalLayout {
                 HorizontalLayout {
                     spacing: 14px;
                     Rectangle {
-                        width: 96px;
-                        height: 96px;
-                        border-radius: 48px;
+                        // Bigger while tuning the overlay.
+                        width: root.tab-overlay ? 176px : 96px;
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        animate width { duration: 180ms; easing: ease-out; }
                         clip: true;
                         background: #000000;
                         border-width: 2px;
@@ -1173,7 +1175,7 @@ component ScreensPage inherits VerticalLayout {
                     }
                 }
                 if root.tab-overlay: VerticalLayout {
-                    spacing: 8px;
+                    spacing: 6px;
                     for r in root.hud-rows: HorizontalLayout {
                         spacing: 6px;
                         alignment: start;

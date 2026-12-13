@@ -70,7 +70,7 @@ pub enum Request {
     /// The configured screens.
     Screens,
     /// Save one screen's settings (matched by target) and apply them.
-    SetScreen { screen: crate::config::ScreenCfg },
+    SetScreen { screen: Box<crate::config::ScreenCfg> },
     /// Delete one screen's entry (a fan then follows `all_fan_lcds`).
     RemoveScreen { target: crate::config::ScreenTarget },
     /// The configured lighting effects.

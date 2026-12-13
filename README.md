@@ -160,7 +160,11 @@ hud = { big = "coolant", ring = "coolant", clock = true, size = "medium",
 | key | meaning |
 |---|---|
 | `big` | value shown in large numbers at the centre; the `overlay` lines go under it, two per row |
-| `ring` | value drawn as a ring around the round edge, green → yellow → red |
+| `ring` | value drawn as a ring around the round edge, coloured by `ring_mode` |
+| `ring_mode` | `levels` (default: green / orange / red at the value's `levels`, with the track tinted and notched at each level), `gradient` (smooth green → yellow → red) or `accent` (the `accent` colour) |
+| `levels` | per value, `[warn, crit]` in its unit, e.g. `{ coolant = [35, 40], cpu = [75, 90] }`. Defaults: coolant 35/40, cpu 70/85, gpu 70/83, other temperatures 60/75, `_pct` 70/90, `_rpm` 70/90 % of the ring scale |
+| `level_colors` | the three level colours, ok / warn / crit (default `["#39ff14", "#ff8a00", "#ff073a"]`) |
+| `alert_values` | numbers past their warning level take the level colour (default `true`; temperatures and values with explicit `levels`) |
 | `ring_min`, `ring_max` | ring scale (defaults: coolant 25–45°, other temperatures 30–90°, `_pct` 0–100) |
 | `position` | `top`, `center` or `bottom` (default), for the lines when there is no `big` |
 | `size` | `small`, `medium` (default) or `large` |
@@ -168,9 +172,10 @@ hud = { big = "coolant", ring = "coolant", clock = true, size = "medium",
 | `clock` | show the time at the top |
 | `labels`, `colors` | per value: label instead of LIQ, CPU…, and glow colour `#rrggbb` (also the big number's) |
 | `font` | a font family from `fc-list : family`, e.g. `"Hack"` (bold unless you add a style: `"Hack:regular"`). It must be installed system-wide (`/usr/share/fonts`): kazed cannot read your home folder. Unknown fonts fall back to the default, with a warning in the log |
-| `accent` | one colour for every value's glow and the ring (`colors` and `ring_color` still win where set) |
+| `accent` | one colour for every value's glow, and the ring in `accent` mode (`colors` and `ring_color` still win where set) |
 | `text_color` | fill colour of all the text (default white) |
-| `ring_color` | one fixed colour for the ring instead of green → yellow → red |
+| `label_color`, `value_color` | fill colour of the labels (LIQ, CPU…) and of the numbers; default `text_color` |
+| `ring_color` | one fixed colour for the ring, whatever `ring_mode` says |
 
 In the desktop app the same settings are under Screens → Overlay, with a live preview.
 

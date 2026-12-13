@@ -587,7 +587,7 @@ fn save(w: Weak<AppWindow>, edits: Vec<ScreenCfg>, removed: Vec<ScreenTarget>) {
     let reqs = removed
         .into_iter()
         .map(|target| (target, Request::RemoveScreen { target }))
-        .chain(edits.into_iter().map(|screen| (screen.target, Request::SetScreen { screen })));
+        .chain(edits.into_iter().map(|screen| (screen.target, Request::SetScreen { screen: Box::new(screen) })));
     for (target, req) in reqs {
         match ipc::request(&req) {
             Ok(Response::Ok { .. }) => done.push(target),

@@ -29,6 +29,19 @@ pub enum HudSize {
     Large,
 }
 
+/// How the ring gauge is coloured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RingMode {
+    /// Green / orange / red by the metric's `levels`.
+    #[default]
+    Levels,
+    /// A smooth green → yellow → red along the scale.
+    Gradient,
+    /// One colour: `accent`, else neon cyan.
+    Accent,
+}
+
 /// How a screen's overlay looks. Every field is optional in the config.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
@@ -60,12 +73,32 @@ pub struct Hud {
     /// each value's glow and edge.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_color: Option<String>,
-    /// One colour for every value's glow and the ring, "#rrggbb" (default:
-    /// alternating neon cyan/pink and a green → red ring). `colors` and
+    /// Fill colour of the labels (LIQ, CPU…); default `text_color`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label_color: Option<String>,
+    /// Fill colour of the numbers; default `text_color`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value_color: Option<String>,
+    /// How the ring is coloured (default: levels).
+    pub ring_mode: RingMode,
+    /// Warning and critical thresholds per metric, `[warn, crit]`, in the
+    /// metric's unit. Defaults: coolant 35/40, cpu 70/85, gpu 70/83, other
+    /// temperatures 60/75, percentages 70/90, rpm 70/90 % of the ring scale.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub levels: BTreeMap<String, [f32; 2]>,
+    /// The three level colours, ok / warn / crit (default neon green,
+    /// orange, laser red).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level_colors: Option<Vec<String>>,
+    /// Numbers past their warning level take the level colour. Applies to
+    /// temperatures and to metrics with explicit `levels`.
+    pub alert_values: bool,
+    /// One colour for every value's glow (and the ring in `accent` mode),
+    /// "#rrggbb" (default: alternating neon cyan/pink). `colors` and
     /// `ring_color` still win where set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accent: Option<String>,
-    /// Fixed ring colour, "#rrggbb" (default: green → yellow → red).
+    /// Fixed ring colour, "#rrggbb"; wins over `ring_mode` when set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ring_color: Option<String>,
     /// Label per metric, replacing LIQ, CPU, PUMP…
@@ -90,6 +123,12 @@ impl Default for Hud {
             font: None,
             accent: None,
             text_color: None,
+            label_color: None,
+            value_color: None,
+            ring_mode: RingMode::Levels,
+            levels: BTreeMap::new(),
+            level_colors: None,
+            alert_values: true,
             ring_color: None,
             labels: BTreeMap::new(),
             colors: BTreeMap::new(),
@@ -179,6 +218,24 @@ fn ring_range(name: &str) -> (f32, f32) {
     }
 }
 
+/// Default `[warn, crit]` for a metric.
+fn default_levels(name: &str) -> [f32; 2] {
+    match (kind_of_name(name), name) {
+        (Kind::Temp, "coolant") => [35.0, 40.0],
+        (Kind::Temp, "cpu") => [70.0, 85.0],
+        (Kind::Temp, "gpu") => [70.0, 83.0],
+        (Kind::Temp, _) => [60.0, 75.0],
+        (Kind::Pct, _) => [70.0, 90.0],
+        (Kind::Rpm, n) => {
+            let (lo, hi) = ring_range(n);
+            [lo + (hi - lo) * 0.7, lo + (hi - lo) * 0.9]
+        }
+    }
+}
+
+/// Neon green, orange, laser red.
+pub const LEVEL_COLORS: [[u8; 3]; 3] = [[0x39, 0xff, 0x14], [0xff, 0x8a, 0x00], [0xff, 0x07, 0x3a]];
+
 const NEON: [[u8; 3]; 2] = [[0, 240, 255], [255, 40, 200]];
 
 fn parse_hex(s: &str) -> Option<[u8; 3]> {
@@ -209,7 +266,24 @@ fn heat(f: f32) -> [u8; 3] {
 pub struct Line {
     pub label: String,
     pub value: String,
+    /// Glow and edge colour.
     pub color: [u8; 3],
+    /// Fill colours of the label and of the number.
+    pub label_fill: [u8; 3],
+    pub value_fill: [u8; 3],
+    /// Glow of the number: the level colour past a warning, else `color`.
+    pub value_glow: [u8; 3],
+}
+
+/// The ring gauge, ready to draw.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ring {
+    /// Filled part, in percent of the arc.
+    pub fill: u8,
+    pub color: [u8; 3],
+    /// Where warn and crit sit on the arc (percent), and the three level
+    /// colours to tint the track with. None: a plain track.
+    pub zones: Option<([u8; 2], [[u8; 3]; 3])>,
 }
 
 /// A screen's overlay, ready to draw. Compare two to know if a redraw is due.
@@ -217,15 +291,14 @@ pub struct Line {
 pub struct Overlay {
     pub lines: Vec<Line>,
     pub big: Option<Line>,
-    /// Ring fill in percent, and its colour.
-    pub ring: Option<(u8, [u8; 3])>,
+    pub ring: Option<Ring>,
     pub clock: Option<String>,
     pub position: HudPos,
     pub size: HudSize,
     pub band: bool,
     /// Font family (None: the default).
     pub font: Option<String>,
-    /// Fill colour of the text.
+    /// Fill colour of the clock.
     pub text: [u8; 3],
 }
 
@@ -240,7 +313,7 @@ impl Default for Overlay {
             size: HudSize::default(),
             band: true,
             font: None,
-            text: [255, 255, 255],
+            text: WHITE,
         }
     }
 }
@@ -256,7 +329,14 @@ impl Overlay {
             lines: lines
                 .iter()
                 .enumerate()
-                .map(|(i, (l, v))| Line { label: l.clone(), value: v.clone(), color: NEON[i % 2] })
+                .map(|(i, (l, v))| Line {
+                    label: l.clone(),
+                    value: v.clone(),
+                    color: NEON[i % 2],
+                    label_fill: WHITE,
+                    value_fill: WHITE,
+                    value_glow: NEON[i % 2],
+                })
                 .collect(),
             band: true,
             ..Default::default()
@@ -264,22 +344,67 @@ impl Overlay {
     }
 }
 
+const WHITE: [u8; 3] = [255, 255, 255];
+
+/// 0 ok, 1 warn, 2 crit.
+fn level(v: f32, [warn, crit]: [f32; 2]) -> usize {
+    if v >= crit {
+        2
+    } else if v >= warn {
+        1
+    } else {
+        0
+    }
+}
+
 /// Build a screen's overlay from current values. `clock` is "HH:MM".
 pub fn build(cfg: &ScreenCfg, values: &BTreeMap<String, Option<f32>>, clock: &str) -> Overlay {
     let h = &cfg.hud;
     let val = |n: &str| values.get(n).copied().flatten();
-    let accent = h.accent.as_deref().and_then(parse_hex);
-    let line = |n: &str, i: usize| Line {
-        label: h.labels.get(n).cloned().unwrap_or_else(|| label(n)),
-        value: format(n, val(n)),
-        color: h.colors.get(n).and_then(|c| parse_hex(c)).or(accent).unwrap_or(NEON[i % 2]),
+    let hex = |c: &Option<String>| c.as_deref().and_then(parse_hex);
+    let accent = hex(&h.accent);
+    let text = hex(&h.text_color).unwrap_or(WHITE);
+    let label_fill = hex(&h.label_color).unwrap_or(text);
+    let value_fill = hex(&h.value_color).unwrap_or(text);
+    let lc = match &h.level_colors {
+        Some(v) if v.len() == 3 => {
+            let p: Vec<[u8; 3]> = v.iter().filter_map(|c| parse_hex(c)).collect();
+            if p.len() == 3 { [p[0], p[1], p[2]] } else { LEVEL_COLORS }
+        }
+        _ => LEVEL_COLORS,
+    };
+    let levels_of = |n: &str| h.levels.get(n).copied().unwrap_or_else(|| default_levels(n));
+    let line = |n: &str, i: usize| {
+        let alert = h.alert_values && (h.levels.contains_key(n) || kind_of_name(n) == Kind::Temp);
+        let lvl = val(n).filter(|_| alert).map_or(0, |v| level(v, levels_of(n)));
+        let color = h.colors.get(n).and_then(|c| parse_hex(c)).or(accent).unwrap_or(NEON[i % 2]);
+        Line {
+            label: h.labels.get(n).cloned().unwrap_or_else(|| label(n)),
+            value: format(n, val(n)),
+            color,
+            label_fill,
+            value_fill: if lvl > 0 { lc[lvl] } else { value_fill },
+            value_glow: if lvl > 0 { lc[lvl] } else { color },
+        }
     };
     let ring = h.ring.as_deref().map(|n| {
         let (lo0, hi0) = ring_range(n);
         let (lo, hi) = (h.ring_min.unwrap_or(lo0), h.ring_max.unwrap_or(hi0));
-        let f = val(n).map_or(0.0, |v| ((v - lo) / (hi - lo).max(0.001)).clamp(0.0, 1.0));
-        let color = h.ring_color.as_deref().and_then(parse_hex).or(accent).unwrap_or_else(|| heat(f));
-        ((f * 100.0).round() as u8, color)
+        let frac = |v: f32| ((v - lo) / (hi - lo).max(0.001)).clamp(0.0, 1.0);
+        let f = val(n).map_or(0.0, frac);
+        let pct = |f: f32| (f * 100.0).round() as u8;
+        let fixed = hex(&h.ring_color);
+        let (color, zones) = match h.ring_mode {
+            _ if fixed.is_some() => (fixed.unwrap(), None),
+            RingMode::Levels => {
+                let lv = levels_of(n);
+                let c = val(n).map_or(lc[0], |v| lc[level(v, lv)]);
+                (c, Some(([pct(frac(lv[0])), pct(frac(lv[1]))], lc)))
+            }
+            RingMode::Gradient => (heat(f), None),
+            RingMode::Accent => (accent.unwrap_or(NEON[0]), None),
+        };
+        Ring { fill: pct(f), color, zones }
     });
     Overlay {
         lines: cfg.overlay.iter().enumerate().map(|(i, n)| line(n, i)).collect(),
@@ -290,7 +415,7 @@ pub fn build(cfg: &ScreenCfg, values: &BTreeMap<String, Option<f32>>, clock: &st
         size: h.size,
         band: h.band,
         font: h.font.clone(),
-        text: h.text_color.as_deref().and_then(parse_hex).unwrap_or([255, 255, 255]),
+        text,
     }
 }
 
@@ -334,11 +459,39 @@ hud = { big = "coolant", ring = "coolant", clock = true, colors = { cpu = "#ff00
         let v: BTreeMap<String, Option<f32>> =
             [("coolant".to_string(), Some(35.0)), ("cpu".to_string(), Some(50.0))].into();
         let o = build(&cfg, &v, "12:34");
-        assert_eq!(o.ring.unwrap().0, 50);
+        let r = o.ring.clone().unwrap();
+        assert_eq!(r.fill, 50);
+        // 35° is coolant's warning level: orange ring and number.
+        assert_eq!(r.color, LEVEL_COLORS[1]);
+        assert_eq!(r.zones.unwrap().0, [50, 75]);
+        assert_eq!(o.big.as_ref().unwrap().value_fill, LEVEL_COLORS[1]);
+        assert_eq!(o.lines[0].value_fill, [255, 255, 255]);
         assert_eq!(o.big.as_ref().unwrap().value, "35°");
         assert_eq!(o.lines[0].color, [255, 0, 0]);
         assert_eq!(o.clock.as_deref(), Some("12:34"));
         cfg.hud.ring_max = Some(35.0);
-        assert_eq!(build(&cfg, &v, "").ring.unwrap().0, 100);
+        assert_eq!(build(&cfg, &v, "").ring.unwrap().fill, 100);
+        cfg.hud.ring_mode = RingMode::Gradient;
+        cfg.hud.alert_values = false;
+        let o = build(&cfg, &v, "");
+        assert!(o.ring.unwrap().zones.is_none());
+        assert_eq!(o.big.unwrap().value_fill, [255, 255, 255]);
+    }
+
+    #[test]
+    fn label_and_value_colours() {
+        let cfg: ScreenCfg = toml::from_str(
+            r##"target = { kind = "aio_lcd" }
+images = "/x"
+overlay = ["cpu", "pump_pct"]
+hud = { text_color = "#111111", value_color = "#00f0ff", levels = { pump_pct = [40, 50] }, level_colors = ["#000001", "#000002", "#000003"] }"##,
+        )
+        .unwrap();
+        let v: BTreeMap<String, Option<f32>> =
+            [("cpu".to_string(), Some(90.0)), ("pump_pct".to_string(), Some(45.0))].into();
+        let o = build(&cfg, &v, "");
+        assert_eq!(o.lines[0].label_fill, [0x11, 0x11, 0x11]);
+        assert_eq!(o.lines[0].value_fill, [0, 0, 3]);
+        assert_eq!(o.lines[1].value_fill, [0, 0, 2]);
     }
 }

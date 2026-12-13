@@ -372,7 +372,7 @@ impl Config {
                 bail!("screen {:?}: brightness must be 0..=100", s.target);
             }
             let h = &s.hud;
-            for name in s.overlay.iter().chain(&h.big).chain(&h.ring).chain(h.labels.keys()).chain(h.colors.keys()) {
+            for name in s.overlay.iter().chain(&h.big).chain(&h.ring).chain(h.labels.keys()).chain(h.colors.keys()).chain(h.levels.keys()) {
                 if crate::hud::kind(self, name).is_none() {
                     bail!(
                         "screen {:?}: unknown value '{name}' (a sensor, or <output>_rpm / <output>_pct)",
@@ -385,7 +385,23 @@ impl Config {
                     bail!("screen {:?}: colour '{c}' for '{name}' is not #rrggbb", s.target);
                 }
             }
-            for (what, c) in [("text_color", &h.text_color), ("ring_color", &h.ring_color), ("accent", &h.accent)] {
+            for (name, [warn, crit]) in &h.levels {
+                if crit <= warn {
+                    bail!("screen {:?}: levels for '{name}' must be [warn, crit] with crit above warn", s.target);
+                }
+            }
+            if let Some(lc) = &h.level_colors {
+                if lc.len() != 3 || !lc.iter().all(|c| crate::hud::valid_color(c)) {
+                    bail!("screen {:?}: level_colors must be three #rrggbb colours (ok, warn, crit)", s.target);
+                }
+            }
+            for (what, c) in [
+                ("text_color", &h.text_color),
+                ("label_color", &h.label_color),
+                ("value_color", &h.value_color),
+                ("ring_color", &h.ring_color),
+                ("accent", &h.accent),
+            ] {
                 if let Some(c) = c {
                     if !crate::hud::valid_color(c) {
                         bail!("screen {:?}: {what} '{c}' is not #rrggbb", s.target);
@@ -771,8 +787,10 @@ ramp_down = 2
 # # Optional look; values are sensors or <output>_rpm / <output>_pct:
 # hud = { big = "coolant", ring = "coolant", clock = true, size = "medium",
 #         position = "bottom", band = true, labels = { cpu = "CPU" },
-#         colors = { cpu = "#ff3cc8" }, font = "Hack", text_color = "#ffffff",
-#         ring_color = "#00f0ff" }
+#         colors = { cpu = "#ff3cc8" }, font = "Hack", label_color = "#c9fbff",
+#         value_color = "#ffffff", levels = { coolant = [35, 40] } }
+# # The ring turns green / orange / red at the levels (ring_mode = "levels",
+# # or "gradient", or "accent" with ring_color = "#00f0ff").
 #
 # [[screen]]
 # target = { kind = "all_fan_lcds" }   # each fan gets a different image

@@ -7,7 +7,7 @@ use anyhow::{anyhow, Context, Result};
 use image::{Rgb, RgbImage};
 use imageproc::drawing::{draw_filled_circle_mut, draw_text_mut, text_size};
 
-use crate::hud::{HudPos, HudSize, Line, Overlay};
+use crate::hud::{HudPos, HudSize, Line, Overlay, Ring};
 
 /// A bold sans font: ask fontconfig, then try common paths.
 pub fn load_font() -> Result<FontVec> {
@@ -240,8 +240,11 @@ fn text_at(img: &mut RgbImage, font: &FontVec, px: f32, cx: f32, cy: f32, text: 
     draw_text_mut(img, color, (cx - w as f32 / 2.0) as i32, (cy - px * 0.5) as i32, scale, font, text);
 }
 
-/// A 300° ring around the round screen (gap at the bottom), filled `fill` %.
-fn draw_ring(img: &mut RgbImage, glow: &mut RgbImage, fill: u8, color: [u8; 3]) {
+/// A 300° ring around the round screen (gap at the bottom), filled
+/// `ring.fill` %. With zones, the track is tinted green / orange / red and
+/// notched where each level starts.
+fn draw_ring(img: &mut RgbImage, glow: &mut RgbImage, ring: &Ring) {
+    let (fill, color) = (ring.fill, ring.color);
     let (w, h) = (img.width(), img.height());
     let s = h.min(w) as f32;
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
@@ -263,16 +266,31 @@ fn draw_ring(img: &mut RgbImage, glow: &mut RgbImage, fill: u8, color: [u8; 3]) 
             if t > SPAN {
                 continue;
             }
+            let pct = t / SPAN * 100.0;
+            // A notch ~1.6° wide at each level boundary.
+            let notch = ring.zones.is_some_and(|(z, _)| z.iter().any(|&b| (pct - b as f32).abs() * SPAN / 100.0 < 0.8));
+            if notch {
+                continue;
+            }
             let filled = fill > 0 && t <= end;
-            let (col, a) = if filled { (color, 0.95 * cover) } else { ([255, 255, 255], 0.24 * cover) };
+            let (col, a) = match (filled, ring.zones) {
+                (true, _) => (color, 0.95 * cover),
+                (false, Some((z, lc))) => {
+                    let i = if pct >= z[1] as f32 { 2 } else if pct >= z[0] as f32 { 1 } else { 0 };
+                    (lc[i], 0.30 * cover)
+                }
+                (false, None) => ([255, 255, 255], 0.24 * cover),
+            };
             let p = img.get_pixel_mut(x, y);
-            for i in 0..3 {
-                p.0[i] = (p.0[i] as f32 * (1.0 - a) + col[i] as f32 * a) as u8;
+            for (c, k) in p.0.iter_mut().zip(col) {
+                *c = (*c as f32 * (1.0 - a) + k as f32 * a) as u8;
             }
             if filled {
+                // Half strength: the glow is added on top and would push
+                // orange to yellow.
                 let g = glow.get_pixel_mut(x, y);
-                for i in 0..3 {
-                    g.0[i] = (col[i] as f32 * cover) as u8;
+                for (c, k) in g.0.iter_mut().zip(col) {
+                    *c = (k as f32 * cover * 0.5) as u8;
                 }
             }
         }
@@ -306,28 +324,34 @@ pub fn draw_overlay(img: &mut RgbImage, font: &FontVec, o: &Overlay) {
         if rw > room && rw > 0.0 { p * room / rw } else { p }
     };
 
-    // Each text: (size, centre x, centre y, text, colour).
-    let mut texts: Vec<(f32, f32, f32, String, [u8; 3])> = Vec::new();
-    let row = |texts: &mut Vec<(f32, f32, f32, String, [u8; 3])>, p: f32, y: f32, items: &[&Line]| {
-        let strs: Vec<String> = items.iter().map(|l| format!("{} {}", l.label, l.value)).collect();
-        let row_w = |p: f32| strs.iter().map(|t| width(p, t)).sum::<f32>() + p * 0.8 * (strs.len() as f32 - 1.0);
+    // Each text: (size, centre x, centre y, text, glow colour, fill colour).
+    type Text = (f32, f32, f32, String, [u8; 3], [u8; 3]);
+    let mut texts: Vec<Text> = Vec::new();
+    // Label and number side by side, each item after the other.
+    let row = |texts: &mut Vec<Text>, p: f32, y: f32, items: &[&Line]| {
+        let gap = |p: f32| p * 0.3;
+        let item_w = |p: f32, l: &Line| width(p, &l.label) + gap(p) + width(p, &l.value);
+        let row_w = |p: f32| items.iter().map(|l| item_w(p, l)).sum::<f32>() + p * 0.8 * (items.len() as f32 - 1.0);
         let p = fit(p, y, &row_w);
         let mut x = cx - row_w(p) / 2.0;
-        for (t, l) in strs.into_iter().zip(items) {
-            let tw = width(p, &t);
-            texts.push((p, x + tw / 2.0, y, t, l.color));
-            x += tw + p * 0.8;
+        for l in items {
+            let lw = width(p, &l.label);
+            texts.push((p, x + lw / 2.0, y, l.label.clone(), l.color, l.label_fill));
+            let vx = x + lw + gap(p);
+            let vw = width(p, &l.value);
+            texts.push((p, vx + vw / 2.0, y, l.value.clone(), l.value_glow, l.value_fill));
+            x += item_w(p, l) + p * 0.8;
         }
     };
     if let Some(c) = &o.clock {
-        texts.push((s * 0.07, cx, s * 0.15, c.clone(), [235, 235, 245]));
+        texts.push((s * 0.07, cx, s * 0.15, c.clone(), [235, 235, 245], o.text));
     }
     if let Some(b) = &o.big {
         if o.band {
             darken(img, 0, h, 0.55);
         }
-        texts.push((s * 0.065, cx, s * 0.31, b.label.clone(), b.color));
-        texts.push((s * 0.25, cx, s * 0.47, b.value.clone(), b.color));
+        texts.push((s * 0.065, cx, s * 0.31, b.label.clone(), b.color, b.label_fill));
+        texts.push((s * 0.25, cx, s * 0.47, b.value.clone(), b.value_glow, b.value_fill));
         // The other values in rows of two under the big number.
         let lpx = px * 0.72;
         for (r, pair) in o.lines.chunks(2).enumerate() {
@@ -353,10 +377,10 @@ pub fn draw_overlay(img: &mut RgbImage, font: &FontVec, o: &Overlay) {
 
     // Glow: ring and text on a black layer, blurred, added onto the image.
     let mut glow = RgbImage::new(w, h);
-    if let Some((fill, color)) = o.ring {
-        draw_ring(img, &mut glow, fill, color);
+    if let Some(r) = &o.ring {
+        draw_ring(img, &mut glow, r);
     }
-    for (p, x, y, t, c) in &texts {
+    for (p, x, y, t, c, _) in &texts {
         text_at(&mut glow, font, *p, *x, *y, t, rgb(*c));
     }
     let blurred = imageproc::filter::gaussian_blur_f32(&glow, s * 0.012);
@@ -366,9 +390,9 @@ pub fn draw_overlay(img: &mut RgbImage, font: &FontVec, o: &Overlay) {
         }
     }
     // Crisp text with a thin coloured edge.
-    for (p, x, y, t, c) in &texts {
+    for (p, x, y, t, c, f) in &texts {
         text_at(img, font, *p, *x + 1.0, *y + 1.0, t, rgb(*c));
-        text_at(img, font, *p, *x, *y, t, rgb(o.text));
+        text_at(img, font, *p, *x, *y, t, rgb(*f));
     }
 }
 

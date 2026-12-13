@@ -24,8 +24,12 @@ const AIO_SIDE: u32 = 480;
 /// that reset (USB hiccup) gets its image back. Resume is handled apart
 /// (reopen), so this can be slow and keep USB traffic to the fans low.
 const RESEND: Duration = Duration::from_secs(300);
-/// After resume, let the fan LCDs boot before reopening them.
-const RESUME_SETTLE: Duration = Duration::from_secs(8);
+/// After resume, give the fan LCDs a moment before reopening them (they come
+/// back with the USB reset, before kazed notices the resume); retry while
+/// some are still missing.
+const RESUME_SETTLE: Duration = Duration::from_millis(500);
+const RESUME_RETRY: Duration = Duration::from_secs(2);
+const RESUME_TRIES: u32 = 5;
 /// Retry opening fan LCDs this often after a failure.
 const FAN_RETRY: Duration = Duration::from_secs(60);
 
@@ -86,6 +90,8 @@ pub fn spawn(
             identify: None,
             cards: BTreeMap::new(),
             reopen_at: None,
+            reopen_tries: 0,
+            expected: 0,
         };
         s.rebuild();
         while !stop.load(Ordering::Relaxed) {
@@ -101,9 +107,11 @@ pub fn spawn(
                         s.identify = Some((Instant::now() + d, false));
                     }
                     ScreenCmd::Resumed => {
-                        info!("screens: resume — reopening fan LCDs in {} s", RESUME_SETTLE.as_secs());
+                        info!("screens: resume — reopening fan LCDs");
+                        s.expected = s.expected.max(s.fans.len());
                         s.fans.clear();
                         s.reopen_at = Some(Instant::now() + RESUME_SETTLE);
+                        s.reopen_tries = 0;
                     }
                 }
             }
@@ -134,6 +142,9 @@ struct Screens {
     cards: BTreeMap<(u8, u8), Vec<u8>>,
     /// Fan LCDs closed after resume; reopen them at this time.
     reopen_at: Option<Instant>,
+    reopen_tries: u32,
+    /// Most fan LCDs seen open at once, to tell when a reopen is complete.
+    expected: usize,
 }
 
 impl Screens {
@@ -196,6 +207,7 @@ impl Screens {
                 Err(e) => warn!("screens: fan LCD port {port} fan {}: {e:#}", index + 1),
             }
         }
+        self.expected = self.expected.max(self.fans.len());
         info!("screens: {} fan LCD(s) open", self.fans.len());
     }
 
@@ -259,18 +271,23 @@ impl Screens {
     }
 
     fn tick(&mut self) {
-        if let Some(at) = self.reopen_at {
-            if Instant::now() < at {
-                return;
-            }
+        if self.reopen_at.is_some_and(|at| Instant::now() >= at) {
             self.reopen_at = None;
             if self.wants_fans() {
                 self.open_fans();
+                self.reopen_tries += 1;
+                if self.fans.len() < self.expected && self.reopen_tries < RESUME_TRIES {
+                    // Some still booting: show what we have, try again soon.
+                    self.reopen_at = Some(Instant::now() + RESUME_RETRY);
+                }
             }
             self.rebuild(); // fresh jobs: every screen gets its image now
         }
         if self.identifying() {
             return;
+        }
+        if self.reopen_at.is_some() && self.fans.is_empty() {
+            return; // just resumed: wait for the reopen
         }
         if self.wants_fans()
             && self.fans.is_empty()

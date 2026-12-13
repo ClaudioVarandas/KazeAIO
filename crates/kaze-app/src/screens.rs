@@ -202,18 +202,16 @@ impl St {
             vec![
                 chip("lines", tr("Lines"), !gauge),
                 chip("gauge", tr("Gauge"), gauge),
-                chip("clock", tr("Clock"), h.clock),
             ],
         )];
-        if h.clock {
-            rows.push(row(
-                "clocksize",
-                tr("Clock"),
+        if gauge {
+            let mut chips = vec![chip("off", tr("No"), !h.clock)];
+            chips.extend(
                 [(HudSize::Small, "small", tr("S")), (HudSize::Medium, "medium", tr("M")), (HudSize::Large, "large", tr("L"))]
                     .into_iter()
-                    .map(|(z, k, l)| chip(k, l, h.clock_size == z))
-                    .collect(),
-            ));
+                    .map(|(z, k, l)| chip(k, l, h.clock && h.clock_size == z)),
+            );
+            rows.push(row("clocksize", tr("Clock"), chips));
         }
         if gauge {
             rows.push(row(
@@ -413,6 +411,7 @@ impl St {
                         }
                     }
                     h.ring = None;
+                    h.clock = false;
                 }
                 ("layout", "gauge") if h.big.is_none() => {
                     let main = c
@@ -427,8 +426,9 @@ impl St {
                         h.big = Some(main);
                     }
                 }
-                ("layout", "clock") => h.clock = !h.clock,
+                ("clocksize", "off") => h.clock = false,
                 ("clocksize", k) => {
+                    h.clock = true;
                     h.clock_size = match k {
                         "medium" => HudSize::Medium,
                         "large" => HudSize::Large,

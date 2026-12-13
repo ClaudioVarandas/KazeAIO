@@ -463,3 +463,6 @@ msgstr "Esta imagem não tem cores vivas"
 
 msgid "Not a colour: {}. Use #rrggbb."
 msgstr "Cor inválida: {}. Usa #rrggbb."
+
+msgid "No"
+msgstr "Não"

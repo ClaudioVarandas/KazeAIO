@@ -368,13 +368,18 @@ pub fn draw_overlay(img: &mut RgbImage, font: &FontVec, o: &Overlay) {
             row(&mut texts, lpx, s * 0.645 + r as f32 * lpx * 1.3, &items);
         }
     } else if !o.lines.is_empty() {
+        // Room for the lines: under the clock, above the bottom edge.
+        let (y_min, y_max) = (if o.clock.is_some() { clock_bottom + s * 0.02 } else { s * 0.12 }, s * 0.86);
+        let n = o.lines.len() as f32;
+        let px = px.min((y_max - y_min) / (1.18 * n));
         let line_h = px * 1.18;
-        let total = line_h * o.lines.len() as f32;
+        let total = line_h * n;
         let top = match o.position {
-            HudPos::Top => if o.clock.is_some() { clock_bottom + s * 0.02 } else { s * 0.18 },
+            HudPos::Top => if o.clock.is_some() { y_min } else { s * 0.18 },
             HudPos::Center => s * 0.5 - total / 2.0,
             HudPos::Bottom => s * 0.80 - total,
-        };
+        }
+        .clamp(y_min, y_max - total);
         if o.band {
             let y0 = (top - line_h * 0.2).max(0.0) as u32;
             darken(img, y0, (top + total + line_h * 0.2) as u32, 0.4);

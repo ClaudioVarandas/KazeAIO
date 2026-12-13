@@ -394,6 +394,10 @@ impl Controller {
             s.ema.reset();
         }
         self.verbose_until = Some(Instant::now() + VERIFY_WINDOW);
+        // The fan LCDs lost power too: they need a fresh open + init.
+        if let Some(tx) = &self.screen_cmds {
+            let _ = tx.send(ScreenCmd::Resumed);
+        }
         if let Err(e) = self.start() {
             warn!("re-claim after resume failed: {e:#} — reopening devices");
             self.reopen(stop, true, true);

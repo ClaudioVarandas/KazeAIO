@@ -21,3 +21,6 @@ ab_glyph.workspace = true
 imageproc.workspace = true
 turbojpeg.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tracing-subscriber.workspace = true

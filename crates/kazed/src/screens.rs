@@ -21,8 +21,11 @@ use tracing::{debug, info, warn};
 /// AIO screen side; its device lives in the control thread.
 const AIO_SIDE: u32 = 480;
 /// Resend the current frame this often even if nothing changed, so a screen
-/// that reset (resume, USB hiccup) gets its image back.
-const RESEND: Duration = Duration::from_secs(30);
+/// that reset (USB hiccup) gets its image back. Resume is handled apart
+/// (reopen), so this can be slow and keep USB traffic to the fans low.
+const RESEND: Duration = Duration::from_secs(300);
+/// After resume, let the fan LCDs boot before reopening them.
+const RESUME_SETTLE: Duration = Duration::from_secs(8);
 /// Retry opening fan LCDs this often after a failure.
 const FAN_RETRY: Duration = Duration::from_secs(60);
 
@@ -36,6 +39,8 @@ pub enum ScreenCmd {
     Config(Vec<ScreenCfg>),
     /// Identification cards on the fan screens for a while.
     Identify(Duration),
+    /// The system woke up: fan LCDs were power-cycled.
+    Resumed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -77,6 +82,7 @@ pub fn spawn(
             fans_tried: None,
             jobs: Vec::new(),
             identify: None,
+            reopen_at: None,
         };
         s.rebuild();
         while !stop.load(Ordering::Relaxed) {
@@ -90,6 +96,11 @@ pub fn spawn(
                     ScreenCmd::Identify(d) => {
                         info!("screens: identifying fan screens for {} s", d.as_secs());
                         s.identify = Some((Instant::now() + d, false));
+                    }
+                    ScreenCmd::Resumed => {
+                        info!("screens: resume — reopening fan LCDs in {} s", RESUME_SETTLE.as_secs());
+                        s.fans.clear();
+                        s.reopen_at = Some(Instant::now() + RESUME_SETTLE);
                     }
                 }
             }
@@ -116,6 +127,8 @@ struct Screens {
     jobs: Vec<Job>,
     /// Identification running until, and whether its cards were sent.
     identify: Option<(Instant, bool)>,
+    /// Fan LCDs closed after resume; reopen them at this time.
+    reopen_at: Option<Instant>,
 }
 
 impl Screens {
@@ -234,6 +247,16 @@ impl Screens {
     }
 
     fn tick(&mut self) {
+        if let Some(at) = self.reopen_at {
+            if Instant::now() < at {
+                return;
+            }
+            self.reopen_at = None;
+            if self.wants_fans() {
+                self.open_fans();
+            }
+            self.rebuild(); // fresh jobs: every screen gets its image now
+        }
         if self.identifying() {
             return;
         }

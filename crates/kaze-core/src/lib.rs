@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use lianli_devices::detect::{self, DetectedDevice};
-use lianli_devices::registry::{self, OpenContext, OpenedDevice};
+use lianli_devices::registry::{self, OpenContext, OpenedDevice, SharedHid};
 use lianli_devices::traits::AioDevice;
 use lianli_shared::config::HidBackend;
 use lianli_shared::device_id::DeviceFamily;
@@ -139,6 +139,8 @@ fn is_stale_ack(e: &anyhow::Error) -> bool {
 pub struct Device {
     pub info: DeviceInfo,
     inner: OpenedDevice,
+    /// The TL LCD's own HID handle, kept so stale replies can be drained.
+    tl_hid: Option<SharedHid>,
 }
 
 /// Open and initialise a device (handshake + firmware read, like upstream's daemon).
@@ -156,10 +158,63 @@ pub fn open(info: DeviceInfo) -> Result<Device> {
         hid_usage_page: d.hid_usage_page,
         hid_backend: HidBackend::default(),
     };
+    if d.family == DeviceFamily::TlLcd {
+        return open_tl_lcd(info, &ctx);
+    }
     let inner = registry::open_device(d.family, &ctx)
         .with_context(|| format!("no upstream driver for {:?}", d.family))?
         .with_context(|| format!("opening {} ({})", info.name, info.usb_path))?;
-    Ok(Device { info, inner })
+    Ok(Device { info, inner, tl_hid: None })
+}
+
+/// Same as upstream's `TlLcdDriver::open`, but keeps a handle to the HID
+/// transport: upstream ignores the late reply to its "show JPEG" command, and
+/// left in the input buffer it shifts every later packet ack by one.
+fn open_tl_lcd(info: DeviceInfo, ctx: &OpenContext) -> Result<Device> {
+    use lianli_devices::traits::LcdDevice;
+    let hid = detect::open_shared_hid(
+        &ctx.device,
+        ctx.hid_usage_page,
+        ctx.vid,
+        ctx.pid,
+        ctx.bus,
+        &ctx.device.port_numbers().unwrap_or_default(),
+        ctx.hid_backend,
+    )
+    .with_context(|| format!("opening {} ({})", info.name, info.usb_path))?;
+    hid.lock().read_flush();
+    let mut lcd = lianli_devices::tl_lcd::TlLcdDevice::new(hid.clone());
+    lcd.initialize().with_context(|| format!("initialising {} ({})", info.name, info.usb_path))?;
+    let inner = OpenedDevice {
+        sensors: None,
+        id: ctx.device_id(),
+        family: DeviceFamily::TlLcd,
+        capabilities: DeviceFamily::TlLcd.capabilities(),
+        transport_kind: lianli_shared::device_id::TransportKind::Hid,
+        model_name: "UNI FAN TL LCD".to_string(),
+        firmware: None,
+        fan: None,
+        lcd: Some(Box::new(lcd)),
+        rgb: Vec::new(),
+        aio: None,
+        shared_hid: None,
+        shared_usb: None,
+    };
+    Ok(Device { info, inner, tl_hid: Some(hid) })
+}
+
+/// Wait up to `wait_ms` for one pending reply, then drop anything else queued.
+fn drain(hid: &SharedHid, wait_ms: i32) {
+    let mut dev = hid.lock();
+    let mut buf = [0u8; 64];
+    if wait_ms > 0 {
+        if let Ok(n) = dev.read_timeout(&mut buf, wait_ms) {
+            if n > 1 {
+                tracing::debug!("TL LCD late reply 0x{:02x}", buf[1]);
+            }
+        }
+    }
+    dev.read_flush();
 }
 
 impl Device {
@@ -249,12 +304,28 @@ impl Device {
     }
 
     /// Show a still JPEG (sized to [`Device::lcd_size`]) until replaced.
+    /// One streaming frame (the firmware's sync/video path, no ack per
+    /// packet). Diagnostic for now.
+    pub fn stream_jpeg(&mut self, jpeg: &[u8]) -> Result<()> {
+        let name = self.info.name.clone();
+        let lcd = self.inner.lcd.as_mut().with_context(|| format!("{name} has no LCD"))?;
+        lcd.send_jpeg_frame(jpeg)
+    }
+
     pub fn show_jpeg(&mut self, jpeg: &[u8]) -> Result<()> {
         let name = self.info.name.clone();
         let lcd = self.inner.lcd.as_mut().with_context(|| format!("{name} has no LCD"))?;
+        if let Some(hid) = &self.tl_hid {
+            drain(hid, 0);
+        }
         let mut attempt = 1;
         loop {
-            match lcd.send_static_frame(jpeg) {
+            let result = lcd.send_static_frame(jpeg);
+            if let Some(hid) = &self.tl_hid {
+                // Collect the "show JPEG" reply upstream stopped waiting for.
+                drain(hid, 1000);
+            }
+            match result {
                 // Upstream ignores a late reply to its "show JPEG" command; it then
                 // sits in the HID buffer and the next frame reads it as its first
                 // ack ("ack mismatch, expected 0x41 got 0x40"). That failed read

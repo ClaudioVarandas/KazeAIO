@@ -9,7 +9,7 @@
         "License": "MIT",
         "Version": "0.1",
         "Authors": [{ "Name": "Claudio Varandas", "Email": "cvarandas@gmail.com" }],
-        "Website": "https://github.com/ClaudioVarandas/kazeAIO"
+        "Website": "https://github.com/ClaudioVarandas/KazeAIO"
     },
     "X-Plasma-API-Minimum-Version": "6.0",
     "X-Plasma-NotificationArea": "true",

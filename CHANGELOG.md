@@ -39,4 +39,4 @@ First public release.
 - Plasma 6 tray widget.
 - Arch package `kaze-aio`.
 
-[0.1.0]: https://github.com/ClaudioVarandas/kazeAIO/releases/tag/v0.1.0
+[0.1.0]: https://github.com/ClaudioVarandas/KazeAIO/releases/tag/v0.1.0

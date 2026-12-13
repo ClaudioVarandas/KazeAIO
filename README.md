@@ -46,11 +46,11 @@ L-Connect (under Windows) or the lian-li-linux daemon first.
 ### Arch Linux and derivatives
 
 Download `kaze-aio-<version>-x86_64.pkg.tar.zst` from the
-[releases](https://github.com/ClaudioVarandas/kazeAIO/releases), or build it:
+[releases](https://github.com/ClaudioVarandas/KazeAIO/releases), or build it:
 
 ```sh
-git clone https://github.com/ClaudioVarandas/kazeAIO.git
-cd kazeAIO/packaging/arch && makepkg -si     # builds the tagged release from GitHub
+git clone https://github.com/ClaudioVarandas/KazeAIO.git
+cd KazeAIO/packaging/arch && makepkg -si     # builds the tagged release from GitHub
 ```
 
 Then:

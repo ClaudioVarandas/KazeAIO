@@ -24,7 +24,7 @@ pub enum Command {
     Curves(Sender<Result<CurvesInfo, String>>),
     SetCurve { profile: Option<String>, curve: String, points: Vec<[f32; 2]>, reply: Reply },
     Screens(Sender<Result<Vec<kaze_core::config::ScreenCfg>, String>>),
-    SetScreen(kaze_core::config::ScreenCfg, Reply),
+    SetScreen(Box<kaze_core::config::ScreenCfg>, Reply),
     RemoveScreen(kaze_core::config::ScreenTarget, Reply),
     Rgb(Sender<Result<Vec<kaze_core::config::RgbCfg>, String>>),
     SetRgb(kaze_core::config::RgbCfg, Reply),
@@ -96,7 +96,7 @@ fn handle(
             ask(commands, |reply| Command::SetCurve { profile, curve, points, reply })
         }
         Ok(Request::IdentifyScreens { seconds }) => ask(commands, |tx| Command::IdentifyScreens(seconds, tx)),
-        Ok(Request::SetScreen { screen }) => ask(commands, |reply| Command::SetScreen(*screen, reply)),
+        Ok(Request::SetScreen { screen }) => ask(commands, |reply| Command::SetScreen(screen, reply)),
         Ok(Request::RemoveScreen { target }) => ask(commands, |reply| Command::RemoveScreen(target, reply)),
         Ok(Request::SetRgb { rgb }) => ask(commands, |reply| Command::SetRgb(rgb, reply)),
         Ok(Request::Rgb) => match fetch(commands, Command::Rgb) {

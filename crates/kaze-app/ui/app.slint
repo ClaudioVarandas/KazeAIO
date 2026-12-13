@@ -1,6 +1,6 @@
 // Kaze desktop app. Pages: overview, curves, screens; lights to come.
 
-import { ComboBox, Slider } from "std-widgets.slint";
+import { Button, ComboBox, LineEdit, Slider } from "std-widgets.slint";
 
 export struct SensorRow {
     label: string,
@@ -1014,13 +1014,22 @@ component Dot inherits Rectangle {
     }
 }
 
-/// A row of swatches, optionally led by an "Auto" gradient swatch.
+/// Swatches to pick from, in rows.
+export struct SwatchSet {
+    items: [Swatch],
+}
+
+/// A row of swatches, optionally led by an "Auto" gradient swatch, and a
+/// "⋯" button opening the full palette: neon colours, colours from the
+/// image, and any #rrggbb.
 component SwatchLine inherits HorizontalLayout {
     in property <string> label;
     in property <[Swatch]> items;
     in property <bool> auto;
     in property <bool> auto-on;
     in property <color> ring: #ffffff;
+    in property <[SwatchSet]> neon;
+    in property <[Swatch]> image-colors;
     callback pick(string);
     spacing: 2px;
     alignment: start;
@@ -1041,6 +1050,103 @@ component SwatchLine inherits HorizontalLayout {
         ring: root.ring;
         clicked => {
             root.pick(c.key);
+        }
+    }
+    more := Rectangle {
+        width: 28px;
+        height: 30px;
+        Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: mta.has-hover ? #ffffff24 : #ffffff10;
+            border-width: 1px;
+            border-color: #ffffff30;
+            Text {
+                text: "⋯";
+                color: Palette.text;
+                font-size: 13px;
+            }
+        }
+        mta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                pop.show();
+            }
+        }
+    }
+    pop := PopupWindow {
+        x: 92px;
+        y: root.height + 4px;
+        width: 340px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Palette.card;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Palette.line;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000080;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+                Text {
+                    text: @tr("Neon");
+                    color: Palette.muted;
+                    font-size: 11px;
+                }
+                for set in root.neon: HorizontalLayout {
+                    spacing: 2px;
+                    alignment: start;
+                    for c in set.items: Dot {
+                        fill: c.color;
+                        clicked => {
+                            root.pick(c.key);
+                            pop.close();
+                        }
+                    }
+                }
+                Text {
+                    text: @tr("From the image");
+                    color: Palette.muted;
+                    font-size: 11px;
+                }
+                if root.image-colors.length == 0: Text {
+                    text: @tr("No vivid colours in this image");
+                    color: Palette.muted;
+                    font-size: 11px;
+                }
+                HorizontalLayout {
+                    spacing: 2px;
+                    alignment: start;
+                    for c in root.image-colors: Dot {
+                        fill: c.color;
+                        clicked => {
+                            root.pick(c.key);
+                            pop.close();
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    hex := LineEdit {
+                        width: 120px;
+                        placeholder-text: "#00f0ff";
+                        accepted(t) => {
+                            root.pick(t);
+                            pop.close();
+                        }
+                    }
+                    Button {
+                        text: @tr("Apply");
+                        clicked => {
+                            root.pick(hex.text);
+                            pop.close();
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1134,6 +1240,8 @@ component ScreensPage inherits VerticalLayout {
     in property <bool> ring-auto;
     in property <[Swatch]> ring-colors;
     in property <string> gauge-note;
+    in property <[SwatchSet]> neon;
+    in property <[Swatch]> image-colors;
     in property <bool> set-brightness;
     in property <float> brightness;
     in property <[Thumb]> thumbs;
@@ -1381,6 +1489,8 @@ component ScreensPage inherits VerticalLayout {
                     }
                     SwatchLine {
                         label: @tr("Labels");
+                        neon: root.neon;
+                        image-colors: root.image-colors;
                         items: root.label-colors;
                         ring: root.accent;
                         pick(k) => {
@@ -1389,6 +1499,8 @@ component ScreensPage inherits VerticalLayout {
                     }
                     SwatchLine {
                         label: @tr("Numbers");
+                        neon: root.neon;
+                        image-colors: root.image-colors;
                         items: root.value-colors;
                         ring: root.accent;
                         pick(k) => {
@@ -1397,6 +1509,8 @@ component ScreensPage inherits VerticalLayout {
                     }
                     SwatchLine {
                         label: @tr("Glow");
+                        neon: root.neon;
+                        image-colors: root.image-colors;
                         items: root.accents;
                         auto: true;
                         auto-on: root.accent-auto;
@@ -1430,6 +1544,8 @@ component ScreensPage inherits VerticalLayout {
                     }
                     if root.ring-colors.length > 0: SwatchLine {
                         label: @tr("Ring colour");
+                        neon: root.neon;
+                        image-colors: root.image-colors;
                         items: root.ring-colors;
                         auto: true;
                         auto-on: root.ring-auto;
@@ -2065,6 +2181,8 @@ export component AppWindow inherits Window {
     in property <bool> s-ring-auto;
     in property <[Swatch]> s-ring-colors;
     in property <string> s-gauge-note;
+    in property <[SwatchSet]> s-neon;
+    in property <[Swatch]> s-image-colors;
     callback s-pick-font(int);
     callback s-pick-accent(string);
     callback s-pick-color(string, string);
@@ -2447,6 +2565,8 @@ export component AppWindow inherits Window {
             ring-auto: root.s-ring-auto;
             ring-colors: root.s-ring-colors;
             gauge-note: root.s-gauge-note;
+            neon: root.s-neon;
+            image-colors: root.s-image-colors;
             pick-font(i) => { root.s-pick-font(i); }
             pick-accent(k) => { root.s-pick-accent(k); }
             pick-color(r, k) => { root.s-pick-color(r, k); }

@@ -18,7 +18,7 @@ use kaze_core::render::{self, Align};
 use slint::{ComponentHandle, Image, Rgb8Pixel, SharedPixelBuffer, Weak};
 
 use crate::i18n::{tr, trf};
-use crate::{model, output_label, sensor_label, strings, AppWindow, Chip, FanSpot, HudRow, LevelRow, Msg, Swatch, Thumb};
+use crate::{model, output_label, sensor_label, strings, AppWindow, Chip, FanSpot, HudRow, LevelRow, Msg, Swatch, SwatchSet, Thumb};
 
 const ROTATIONS: [(u64, &str); 4] = [(60, "1 min"), (300, "5 min"), (900, "15 min"), (3600, "1 h")];
 const THUMB_PX: u32 = 216;
@@ -343,6 +343,18 @@ impl St {
     /// Label, number or ring colour picked. Text colour set in the config
     /// is split into the two fills first, so the swatches show what is drawn.
     fn pick_color(&mut self, role: &str, key: &str) {
+        let key = if key.is_empty() {
+            String::new()
+        } else {
+            match hud::normalize_color(key) {
+                Some(k) => k,
+                None => {
+                    self.message = Msg::bad(trf("Not a colour: {}. Use #rrggbb.", &[&key]));
+                    return;
+                }
+            }
+        };
+        let key = key.as_str();
         self.change(|c| {
             let h = &mut c.hud;
             if let Some(t) = h.text_color.take() {
@@ -354,6 +366,7 @@ impl St {
                 "label" => h.label_color = v,
                 "value" => h.value_color = v,
                 "ring" => h.ring_color = (!key.is_empty()).then(|| key.to_string()),
+                "glow" => h.accent = (!key.is_empty()).then(|| key.to_string()),
                 _ => {}
             }
         });
@@ -573,7 +586,7 @@ pub fn init(ui: &AppWindow) {
         })
     });
     let w = ui.as_weak();
-    ui.on_s_pick_accent(move |k| edit(&w, |s| s.change(|c| c.hud.accent = (!k.is_empty()).then(|| k.to_string()))));
+    ui.on_s_pick_accent(move |k| edit(&w, |s| s.pick_color("glow", &k)));
     let w = ui.as_weak();
     ui.on_s_level_step(move |k, i, d| edit(&w, |s| s.level_step(&k, i as usize, d)));
     let w = ui.as_weak();
@@ -868,20 +881,38 @@ fn preview_worker(rx: Receiver<PreviewJob>, w: Weak<AppWindow>) {
         while let Ok(newer) = rx.try_recv() {
             job = newer; // only the latest matters
         }
+        let mut vivid = Vec::new();
         let px = render::load_square(&job.path, job.side).ok().map(|mut img| {
+            vivid = hud::vivid_colors(&img, 6);
             if let Some(font) = FONT.get_or_init(|| render::load_font().ok()) {
                 render::draw_overlay(&mut img, font, &job.hud);
             }
             Pixels::clone_from_slice(img.as_raw(), img.width(), img.height())
         });
-        let _ = w.upgrade_in_event_loop(move |ui| match px {
-            Some(px) => {
-                ui.set_s_preview(Image::from_rgb8(px));
-                ui.set_s_preview_ready(true);
+        let _ = w.upgrade_in_event_loop(move |ui| {
+            ui.set_s_image_colors(swatches(vivid.iter().map(String::as_str), None));
+            match px {
+                Some(px) => {
+                    ui.set_s_preview(Image::from_rgb8(px));
+                    ui.set_s_preview_ready(true);
+                }
+                None => ui.set_s_preview_ready(false),
             }
-            None => ui.set_s_preview_ready(false),
         });
     }
+}
+
+/// Swatches for `colors`, marking `chosen`; a chosen colour that is not
+/// among them is added at the end so the row shows what is drawn.
+fn swatches<'a>(colors: impl Iterator<Item = &'a str>, chosen: Option<&str>) -> slint::ModelRc<Swatch> {
+    let mut list: Vec<Swatch> =
+        colors.map(|c| Swatch { key: c.into(), color: crate::lights::hex(c), on: chosen == Some(c) }).collect();
+    if let Some(c) = chosen {
+        if !list.iter().any(|s| s.on) {
+            list.push(Swatch { key: c.into(), color: crate::lights::hex(c), on: true });
+        }
+    }
+    model(list.into_iter())
 }
 
 fn edit(w: &Weak<AppWindow>, f: impl FnOnce(&mut St)) {
@@ -1003,32 +1034,27 @@ pub fn refresh(ui: &AppWindow) {
         let lower = |o: &Option<String>| o.as_deref().map(str::to_lowercase);
         let accent = lower(&cfg.hud.accent);
         ui.set_s_accent_auto(accent.is_none());
-        ui.set_s_accents(model(ACCENTS.iter().map(|c| Swatch {
-            key: (*c).into(),
-            color: crate::lights::hex(c),
-            on: accent.as_deref() == Some(*c),
-        })));
+        ui.set_s_accents(swatches(ACCENTS.into_iter(), accent.as_deref()));
+        ui.set_s_neon(model(
+            hud::NEON_PALETTE.chunks(11).map(|row| SwatchSet { items: swatches(row.iter().copied(), None) }),
+        ));
         let text = lower(&cfg.hud.text_color);
-        let swatches = |chosen: Option<String>| {
+        let fills = |chosen: Option<String>| {
             let chosen = chosen.or(text.clone()).unwrap_or_else(|| TEXT_COLORS[0].into());
-            model(TEXT_COLORS.iter().map(move |c| Swatch {
-                key: (*c).into(),
-                color: crate::lights::hex(c),
-                on: chosen == *c,
-            }))
+            swatches(TEXT_COLORS.into_iter(), Some(&chosen))
         };
-        ui.set_s_label_colors(swatches(lower(&cfg.hud.label_color)));
-        ui.set_s_value_colors(swatches(lower(&cfg.hud.value_color)));
+        ui.set_s_label_colors(fills(lower(&cfg.hud.label_color)));
+        ui.set_s_value_colors(fills(lower(&cfg.hud.value_color)));
         ui.set_s_gauge_rows(model(St::gauge_rows(&cfg).into_iter()));
         ui.set_s_level_rows(model(St::level_rows(&cfg).into_iter()));
         let ring_color = lower(&cfg.hud.ring_color);
         ui.set_s_ring_auto(ring_color.is_none());
         let accent_mode = cfg.hud.ring.is_some() && (cfg.hud.ring_mode == RingMode::Accent || ring_color.is_some());
-        ui.set_s_ring_colors(model(ACCENTS.iter().filter(|_| accent_mode).map(|c| Swatch {
-            key: (*c).into(),
-            color: crate::lights::hex(c),
-            on: ring_color.as_deref() == Some(*c),
-        })));
+        ui.set_s_ring_colors(if accent_mode {
+            swatches(ACCENTS.into_iter(), ring_color.as_deref())
+        } else {
+            model(std::iter::empty())
+        });
         ui.set_s_gauge_note(
             if cfg.hud.ring.is_none() { tr("No ring: choose Gauge on the Overlay tab.") } else { String::new() }.into(),
         );

@@ -262,6 +262,99 @@ fn parse_hex(s: &str) -> Option<[u8; 3]> {
     Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
 }
 
+/// Cyberpunk neon palette offered in the app, "#rrggbb".
+pub const NEON_PALETTE: [&str; 22] = [
+    "#00f0ff", "#00b3ff", "#2979ff", "#4d4dff", "#7b2fff", "#a855f7", "#d400ff", "#ff00e6", "#ff28c8", "#ff3c8e",
+    "#ff073a", "#ff3b3b", "#ff5e00", "#ff8a00", "#ffb300", "#ffd400", "#e4ff1a", "#39ff14", "#3dff8a", "#00ffc6",
+    "#c9fbff", "#ffffff",
+];
+
+/// "#rrggbb" from three bytes.
+pub fn to_hex(c: [u8; 3]) -> String {
+    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+}
+
+/// A typed colour made canonical: "00F0FF" or "#00f0ff" → "#00f0ff".
+pub fn normalize_color(s: &str) -> Option<String> {
+    let t = s.trim();
+    let t = t.strip_prefix('#').unwrap_or(t);
+    parse_hex(&format!("#{t}")).map(to_hex)
+}
+
+/// Up to `n` vivid hues found in an image, brightened to neon: the most
+/// present saturated colours, each from a different part of the colour wheel.
+pub fn vivid_colors(img: &image::RgbImage, n: usize) -> Vec<String> {
+    const BINS: usize = 24;
+    let small = image::imageops::thumbnail(img, 64, 64);
+    // Per hue bin: weight, and weighted sums of hue (as a vector) and saturation.
+    let mut w = [0f32; BINS];
+    let mut hx = [0f32; BINS];
+    let mut hy = [0f32; BINS];
+    let mut sat = [0f32; BINS];
+    let mut total = 0f32;
+    for p in small.pixels() {
+        let [r, g, b] = p.0.map(|c| c as f32 / 255.0);
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let (v, d) = (max, max - min);
+        let s = if max > 0.0 { d / max } else { 0.0 };
+        if s < 0.45 || v < 0.35 {
+            continue;
+        }
+        let h = if max == r {
+            ((g - b) / d).rem_euclid(6.0)
+        } else if max == g {
+            (b - r) / d + 2.0
+        } else {
+            (r - g) / d + 4.0
+        } * 60.0;
+        let wt = s * v * v;
+        let i = (h / 360.0 * BINS as f32) as usize % BINS;
+        w[i] += wt;
+        hx[i] += wt * h.to_radians().cos();
+        hy[i] += wt * h.to_radians().sin();
+        sat[i] += wt * s;
+        total += wt;
+    }
+    let mut order: Vec<usize> = (0..BINS).filter(|&i| w[i] > total * 0.02).collect();
+    order.sort_by(|a, b| w[*b].total_cmp(&w[*a]));
+    let mut picked: Vec<usize> = Vec::new();
+    for i in order {
+        let near = picked.iter().any(|&j| {
+            let d = (i as i32 - j as i32).rem_euclid(BINS as i32);
+            d.min(BINS as i32 - d) <= 1
+        });
+        if !near {
+            picked.push(i);
+        }
+        if picked.len() == n {
+            break;
+        }
+    }
+    picked
+        .into_iter()
+        .map(|i| {
+            let h = hy[i].atan2(hx[i]).to_degrees().rem_euclid(360.0);
+            let s = (sat[i] / w[i] * 1.1).clamp(0.7, 1.0);
+            to_hex(hsv(h, s, 1.0))
+        })
+        .collect()
+}
+
+fn hsv(h: f32, s: f32, v: f32) -> [u8; 3] {
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let (r, g, b) = match (h / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = v - c;
+    [r, g, b].map(|t| ((t + m) * 255.0).round() as u8)
+}
+
 pub fn valid_color(s: &str) -> bool {
     parse_hex(s).is_some()
 }
@@ -491,6 +584,28 @@ hud = { big = "coolant", ring = "coolant", clock = true, colors = { cpu = "#ff00
         let o = build(&cfg, &v, "");
         assert!(o.ring.unwrap().zones.is_none());
         assert_eq!(o.big.unwrap().value_fill, [255, 255, 255]);
+    }
+
+    #[test]
+    fn picks_vivid_hues() {
+        // Half neon pink, a quarter cyan, the rest dark grey.
+        let img = image::RgbImage::from_fn(64, 64, |x, y| {
+            image::Rgb(if x < 32 {
+                [230, 30, 180]
+            } else if y < 32 {
+                [20, 200, 230]
+            } else {
+                [40, 40, 40]
+            })
+        });
+        let c = vivid_colors(&img, 6);
+        assert_eq!(c.len(), 2, "{c:?}");
+        let [r, g, b] = parse_hex(&c[0]).unwrap();
+        assert!(r == 255 && b > 150 && g < 80, "{c:?}");
+        let [r, g, b] = parse_hex(&c[1]).unwrap();
+        assert!(b == 255 && g > 180 && r < 80, "{c:?}");
+        assert_eq!(normalize_color(" 00F0FF ").as_deref(), Some("#00f0ff"));
+        assert_eq!(normalize_color("#12345"), None);
     }
 
     #[test]

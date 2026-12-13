@@ -448,3 +448,18 @@ msgstr "M"
 
 msgid "L"
 msgstr "G"
+
+msgid "Apply"
+msgstr "Aplicar"
+
+msgid "From the image"
+msgstr "Da imagem"
+
+msgid "Neon"
+msgstr "Néon"
+
+msgid "No vivid colours in this image"
+msgstr "Esta imagem não tem cores vivas"
+
+msgid "Not a colour: {}. Use #rrggbb."
+msgstr "Cor inválida: {}. Usa #rrggbb."

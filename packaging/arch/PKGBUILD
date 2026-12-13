@@ -39,12 +39,16 @@ prepare() {
 build() {
   cd kaze
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  # Keep build paths out of the binaries (panic messages).
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/build --remap-path-prefix=$HOME/.cargo=/cargo"
   cargo build --frozen --release
 }
 
 check() {
   cd kaze
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  # Keep build paths out of the binaries (panic messages).
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/build --remap-path-prefix=$HOME/.cargo=/cargo"
   cargo test --frozen --release
 }
 

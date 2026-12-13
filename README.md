@@ -12,7 +12,9 @@ fan curves, LCD rendering and UI, is ours.
 |---|---|
 | `crates/kaze-core` | Adapter: the only code that touches upstream crates |
 | `crates/kaze` | CLI (`status`, `reload`, `images`, `preview`, `list`, `probe`, `identify`) |
-| `crates/kazed` | Curve daemon: sensors → curves → fans/pump |
+| `crates/kazed` | Daemon: sensors → curves → fans/pump, screens, lighting |
+| `crates/kaze-app` | Desktop app (Slint), English with a PT-PT translation |
+| `plasmoid/org.kaze.tray` | Plasma tray widget |
 | `packaging/udev` | Device access for group `kaze` |
 | `packaging/systemd` | User service for `kazed` (starts at login) |
 | `packaging/system`, `packaging/install-system.sh` | Boot-time system service |
@@ -178,7 +180,11 @@ hud = { big = "coolant", ring = "coolant", clock = true, size = "medium",
 | `label_color`, `value_color` | fill colour of the labels (LIQ, CPU…) and of the numbers; default `text_color` |
 | `ring_color` | one fixed colour for the ring, whatever `ring_mode` says |
 
-In the desktop app the same settings are under Screens → Overlay, with a live preview.
+The clock and the lines share the top of the screen. When a config has both, the lines shrink
+to fit under the clock. The desktop app only offers the clock with the gauge layout (`big`).
+
+In the desktop app the same settings are under Screens → Overlay, Text and Gauge, with a live
+preview.
 
 Preview a result without touching any device:
 `kaze preview photo.jpg --size 400 --hud "GPU=48°"`.
@@ -235,26 +241,38 @@ The MSI Mystic Light headers and the RAM are not Lian Li devices. They are handl
 
 ### Desktop app
 
-`kaze-app` (menu: **Kaze**; `kaze-app curvas` / `kaze-app ecras` open on that page):
+`kaze-app` (menu: **Kaze**). An optional first argument opens a page or tab:
+`curves`, `screens`, `overlay`, `text`, `gauge`, `lights` (Portuguese names such as `curvas`,
+`ecras`, `luzes` work too).
 
-- **Visão geral** — profile switch, temperatures with a 30-minute chart,
-  every fan and the pump (percent, rpm), boost.
-- **Curvas** — one editor per profile: drag points, double-click adds one,
-  right-click removes one; the marker shows where the curve sits now.
-  **Guardar** sends the edits to kazed, which validates them, keeps the
-  previous file as `config.toml.bak`, rewrites only those lines (comments
-  stay) and applies them without a restart.
-- **Ecrãs** — the case as it stands: pump in the middle, each fan screen
-  a round thumbnail where it sits (rear 1-1, side column 2-1…2-3, bottom
-  3-1/3-2; the radiator fans have no screen). Click one to edit it. A fan
-  is either "igual às outras" (the shared `all_fan_lcds` entry) or "só
-  esta ventoinha" (its own `fan_lcd` entry, removed again when switched
-  back). Settings: every image in rotation (1 min to 1 h) or a single
-  one, the temperatures printed on it, brightness. **Identificar** shows
-  each fan's number for 30 s. The round preview is drawn by the same
-  renderer as the daemon. The library
-  below adds images (KDE/GNOME file dialog), reframes them from the saved
-  original (◀ ▲ ● ▼ ▶) and removes them.
+The app is in English, with a bundled European Portuguese translation. The EN / PT switch in
+the sidebar is remembered in `~/.config/kaze/app-lang`. Curves, Screens and Lights keep their
+edits until **Save**. A bar at the bottom shows what is unsaved and offers **Revert**.
+
+- **Overview**: profile switch, temperatures with a 30-minute chart, every fan and the pump
+  (percent, rpm), boost.
+- **Curves**: one editor per profile. Drag points, double-click to add one, right-click to
+  remove one; the marker shows where the curve sits now. Saving sends the edits to kazed, which
+  validates them, keeps the previous file as `config.toml.bak`, rewrites only those lines
+  (comments stay) and applies them without a restart.
+- **Screens**: the case as it stands. The pump is in the middle and each fan screen is a round
+  thumbnail where it sits (rear 1-1, side column 2-1…2-3, bottom 3-1/3-2; the radiator fans have
+  no screen). Click one to edit it. A fan either uses the shared `all_fan_lcds` entry ("Same as
+  the others") or its own `fan_lcd` entry ("This fan only"). **Identify** shows each fan's number
+  for 30 s. The round preview is drawn by the daemon's own renderer. Four tabs:
+  - **Images**: every image in rotation (1 min to 1 h) or a single one; brightness.
+  - **Overlay**: layout (Lines or Gauge); with Gauge, the clock (No / S / M / L) and the value
+    shown big with the ring; with Lines, their position; the temperatures and speeds shown.
+  - **Text**: size, dark backdrop, font, and the colours of labels, numbers and glow.
+  - **Gauge**: ring colouring (Levels / Gradient / One colour), whether numbers change colour
+    past their limits, and −/+ steppers for the orange and red limits of each value shown.
+
+  Every colour row ends with **⋯**, which opens a palette: 22 neon colours, up to 6 vivid
+  colours taken from the image on screen, and a `#rrggbb` field. The library at the bottom adds
+  images (KDE/GNOME file dialog), reframes them from the saved original (◀ ▲ ● ▼ ▶) and removes
+  them.
+- **Lights**: effect, colours, speed and direction for the TL fans, the pump ring and the
+  radiator fans.
 
 ## Arch / CachyOS package
 
